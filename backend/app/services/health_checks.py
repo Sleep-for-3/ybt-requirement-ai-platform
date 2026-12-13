@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import socket
 import time
@@ -21,8 +22,10 @@ CheckResult = dict[str, Any]
 
 def run_health_checks(db: Session, settings: Settings) -> dict[str, Any]:
     """Run bounded, secret-safe deployment checks and return one canonical result."""
+    revision = os.getenv("YBT_REVISION", "")
     checks: dict[str, CheckResult] = {
-        "application": _result("healthy", "Application process is running."),
+        "application": _result("healthy", "Application process is running.",
+                               revision=revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None),
         "database": _timed(_check_database, db),
         "alembic_revision": _timed(_check_revision, db),
         "storage": _timed(_check_storage),

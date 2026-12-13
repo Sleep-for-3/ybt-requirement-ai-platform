@@ -66,9 +66,13 @@ def test_health_endpoints_are_bounded_sanitized_and_revision_aware(monkeypatch, 
             assert ready.json()["checks"]["alembic_revision"] == "unhealthy"
             assert "database_url" not in ready.text.lower()
 
+            monkeypatch.setenv("YBT_REVISION", "a" * 40)
             details = client.get("/health/details")
             assert details.status_code == 200
             checks = details.json()["checks"]
+            assert checks["application"]["revision"] == "a" * 40
+            monkeypatch.setenv("YBT_REVISION", "not-a-revision")
+            assert client.get("/health/details").json()["checks"]["application"]["revision"] is None
             assert set(checks) == {"application", "database", "alembic_revision", "storage", "redis", "task_queue", "vector_store", "llm_provider", "embedding_provider", "semantic_index", "disk_space"}
             assert checks["semantic_index"]["status"] == "disabled"
             assert checks["storage"]["status"] == "healthy"

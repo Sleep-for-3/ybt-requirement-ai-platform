@@ -269,6 +269,25 @@ def create_case(project_id:int,payload:EvaluationCaseCreate,principal:CurrentPri
 def cases(project_id:int,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     PermissionService(db,principal).require_project_permission(project_id,"project.view")
     return [_row(item) for item in db.scalars(select(RagEvaluationCase).where(RagEvaluationCase.project_id==project_id)).all()]
+@router.get("/projects/{project_id}/evaluations/runs")
+def recent_evaluation_runs(project_id: int, principal: CurrentPrincipal, db: Session = Depends(get_db)):
+    PermissionService(db, principal).require_project_permission(project_id, "project.view")
+    runs = db.scalars(
+        select(RagEvaluationRun)
+        .where(RagEvaluationRun.project_id == project_id)
+        .order_by(RagEvaluationRun.id.desc())
+        .limit(20)
+    )
+    return [
+        {
+            "id": run.id, "run_name": run.run_name, "status": run.status,
+            "created_at": run.created_at, "finished_at": run.finished_at,
+            "summary_metrics_json": run.summary_metrics_json,
+        }
+        for run in runs
+    ]
+
+
 @router.post("/projects/{project_id}/evaluations/runs")
 async def create_run(project_id:int,payload:EvaluationRunCreate,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     project=PermissionService(db,principal).require_project_permission(project_id,"knowledge.manage")
