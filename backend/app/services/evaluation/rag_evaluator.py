@@ -55,6 +55,7 @@ async def run_evaluation(db, run):
     failed_query_count = 0
     total_token_usage = 0
     for case in cases:
+        has_reference = bool(case.expected_knowledge_unit_ids_json)
         started = time.perf_counter()
         try:
             answer = await grounded_answer(
@@ -123,6 +124,7 @@ async def run_evaluation(db, run):
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,
+                execution_metadata_json={"has_retrieval_reference": has_reference},
                 retrieved_unit_ids_json=retrieved,
                 generated_answer=answer["answer"],
                 citations_json=answer["citations"],
@@ -158,6 +160,7 @@ async def run_evaluation(db, run):
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,
+                execution_metadata_json={"has_retrieval_reference": has_reference},
                 retrieved_unit_ids_json=[],
                 generated_answer=None,
                 citations_json=[],
@@ -177,16 +180,20 @@ async def run_evaluation(db, run):
     run.finished_at = datetime.now(UTC)
     retrieval_latencies = [item["retrieval_latency_ms"] for item in metrics]
     answer_latencies = [item["answer_latency_ms"] for item in metrics]
+    # Keyword-only cases have no labelled retrieval targets. Exclude them
+    # from ranking metrics, while still counting failed labelled queries.
+    reference_count = sum(bool(case.expected_knowledge_unit_ids_json) for case in cases)
     run.summary_metrics_json = {
+        "retrieval_reference_count": reference_count,
         "case_count": len(cases),
         "successful_query_count": len(metrics),
         "failed_query_count": failed_query_count,
         "degraded_count": sum(item["degraded"] for item in metrics),
         "needs_confirmation_count": sum(item["needs_confirmation"] for item in metrics),
         "grounded_count": sum(int(item["groundedness"]) for item in metrics),
-        "recall_at_5": _average(metrics, "recall_at_5"),
-        "recall_at_10": _average(metrics, "recall_at_10"),
-        "mrr": _average(metrics, "reciprocal_rank"),
+        "recall_at_5": sum(item["recall_at_5"] for item in metrics) / reference_count if reference_count else None,
+        "recall_at_10": sum(item["recall_at_10"] for item in metrics) / reference_count if reference_count else None,
+        "mrr": sum(item["reciprocal_rank"] for item in metrics) / reference_count if reference_count else None,
         "source_hit_rate": _average(metrics, "source_hit"),
         "table_hit_rate": _average(metrics, "table_hit"),
         "field_hit_rate": _average(metrics, "field_hit"),
@@ -250,7 +257,7 @@ def _indexing_throughput(index) -> float:
 
 
 def _recall(retrieved: list[int], expected: list[int]) -> float:
-    return len(set(retrieved) & set(expected)) / len(expected) if expected else 1.0
+    return len(set(retrieved) & set(expected)) / len(expected) if expected else 0.0
 
 
 def _expected_hit(text: str, expected: str | None, ranks: list[int]) -> bool:

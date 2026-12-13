@@ -85,3 +85,14 @@ def test_semantic_evaluation_records_modes_latency_percentiles_and_quality_metri
     assert metrics["retrieval_latency_p50_ms"] == 20.0
     assert metrics["retrieval_latency_p95_ms"] == 29.0
     assert metrics["failed_query_count"] == 0
+
+    if status == "grounded" and expected == 1.0:
+        for count in (1, 0):
+            cases[count].expected_knowledge_unit_ids_json = []
+            rerun = RagEvaluationRun(project_id=project.id, run_name=f"references-{count}", status="pending")
+            db_session.add(rerun)
+            db_session.commit()
+            summary = asyncio.run(rag_evaluator.run_evaluation(db_session, rerun)).summary_metrics_json
+            assert summary["retrieval_reference_count"] == count
+            for metric in ("recall_at_5", "recall_at_10", "mrr"):
+                assert summary[metric] == (1.0 if count else None)
