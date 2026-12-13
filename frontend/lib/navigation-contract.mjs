@@ -95,9 +95,9 @@ export function isResourcesPath(pathname) {
 
 export function navigationTrailForPath(pathname, queryString = "") {
   if (isResourcesPath(pathname)) {
-    const module = Object.keys(RESOURCE_MODULES).find(p => pathname === p || pathname.startsWith(`${p}/`));
+    const modulePath = Object.keys(RESOURCE_MODULES).find(p => pathname === p || pathname.startsWith(`${p}/`));
     const detail = DETAIL_PARENTS.find(([pattern]) => pattern.test(pathname));
-    const parentHref = pathname === "/resources" ? null : detail?.[1] || (module && pathname !== module && !pathname.startsWith("/knowledge/") ? module : "/resources");
+    const parentHref = pathname === "/resources" ? null : detail?.[1] || (modulePath && pathname !== modulePath && !pathname.startsWith("/knowledge/") ? modulePath : "/resources");
     return { parentHref, sectionHref: "/resources", sectionLabel: "资料与数据",
       parentLabel: parentHref === "/knowledge/documents" ? "知识文档" : RESOURCE_MODULES[parentHref] || "资料与数据" };
   }
