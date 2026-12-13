@@ -14,6 +14,9 @@ RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r requirements.tx
 
 COPY . .
 
+ARG YBT_REVISION
+ENV YBT_REVISION=$YBT_REVISION
+LABEL org.opencontainers.image.revision=$YBT_REVISION
 EXPOSE 8000
 
 # Schema upgrades run in the one-shot ``migrate`` Compose service so API,

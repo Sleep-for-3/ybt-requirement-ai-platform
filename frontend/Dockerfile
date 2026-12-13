@@ -19,12 +19,16 @@ ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package*.json ./
 COPY . .
+ARG YBT_REVISION
+ENV NEXT_PUBLIC_YBT_REVISION=$YBT_REVISION
 RUN mkdir -p public && npm run build
 
 FROM node:20-alpine AS runtime
 
 WORKDIR /app
 
+ARG YBT_REVISION
+LABEL org.opencontainers.image.revision=$YBT_REVISION
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
