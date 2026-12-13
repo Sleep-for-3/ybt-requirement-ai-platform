@@ -626,6 +626,11 @@ async function shutdownActiveRuntimes(exitCode) {
 }
 
 function findBrowser() {
+  if (process.env.YBT_TEST_BROWSER) {
+    const configured = process.env.YBT_TEST_BROWSER;
+    if (!path.isAbsolute(configured) || !exists(configured)) throw new Error("YBT_TEST_BROWSER must be an installed browser path");
+    return configured;
+  }
   const candidates = [];
   for (const command of process.platform === "win32" ? ["msedge", "chrome", "chromium"] : ["google-chrome", "chromium", "chromium-browser", "microsoft-edge"]) {
     const result = spawnSync(process.platform === "win32" ? "where.exe" : "which", [command], { encoding: "utf8", windowsHide: true });
