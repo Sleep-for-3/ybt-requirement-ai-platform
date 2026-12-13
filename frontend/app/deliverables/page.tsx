@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useNavigationAccess } from "@/components/NavigationAccess";
 import { useEffect, useState } from "react";
 import { Package, PackagePlus, RefreshCw } from "lucide-react";
 
@@ -11,6 +13,7 @@ import { useProjectPermissions } from "@/lib/project-permissions";
 
 export default function Page() {
   const { projectId } = useProjectWorkspace();
+  const access = useNavigationAccess();
   const permissions = useProjectPermissions(projectId);
   const [items, setItems] = useState<DeliverablePackage[]>([]);
   const [tables, setTables] = useState<TargetTable[]>([]);
@@ -51,7 +54,10 @@ export default function Page() {
 
   return (
     <main>
-      <WorkspaceHeader title="正式交付工作台" meta="字段准备度、后台任务、审核与正式版本" />
+      <WorkspaceHeader title="正式交付工作台" meta="字段准备度、后台任务、审核与正式版本" actions={<>
+        <Link href="/export" className="button-secondary">Excel 导出</Link>
+        {access.isAdmin && <Link href="/deliverable-templates" className="button-secondary">交付模板</Link>}
+      </>} />
       <div className="mx-auto max-w-7xl space-y-5 p-4 lg:p-6">
         {permissions.can("deliverable.manage") ? (
           <section className="panel grid gap-3 p-4 lg:grid-cols-[1fr_1fr_1fr_auto]">

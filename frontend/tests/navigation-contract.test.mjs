@@ -156,3 +156,13 @@ test("resources has explicit list parents and no dependency on browser history",
   assert.equal(parentReturnHref("/knowledge/documents",new URL(link,"http://local").search),"/knowledge/documents?projectId=1&q=policy");
   assert.equal(parentReturnHref("/resources","projectId=1&returnTo=%2Fworkspace"),"/resources?projectId=1");
 });
+
+test("AI and delivery tools return to their canonical parent with project context", () => {
+  for (const path of ["/model-profiles", "/prompt-versions", "/evaluations"]) {
+    const trail = navigationTrailForPath(path);
+    assert.equal(parentReturnHref(trail.parentHref, "projectId=3&skill=abc"), "/ai?projectId=3");
+  }
+  for (const path of ["/deliverable-templates", "/export"]) {
+    assert.equal(navigationTrailForPath(path).parentHref, "/deliverables");
+  }
+});

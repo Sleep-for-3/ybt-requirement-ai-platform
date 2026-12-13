@@ -4,6 +4,7 @@ import { AlertTriangle, PanelLeftClose, PanelLeftOpen, RefreshCw } from "lucide-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import Link from "next/link";
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { RequirementScopePanel, type RequirementScope } from "@/components/requirement-workspace/RequirementScopePanel";
 import { RequirementSnapshotsPanel } from "@/components/requirement-workspace/RequirementSnapshotsPanel";
@@ -50,6 +51,7 @@ export function RequirementWorkspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [panel, setPanel] = useState<"target" | "scope" | "delivery">("target");
   const [inputPanelOpen, setInputPanelOpen] = useState(true);
   const [editorDirty, setEditorDirty] = useState(false);
   const [businessJobId, setBusinessJobId] = useState<number | null>(null);
@@ -137,7 +139,7 @@ export function RequirementWorkspace() {
   const technicalJob = useJobPolling(technicalJobId, { initialJob: technicalJobSeed, onTerminal: () => { void refreshWorkspace(); } }) || technicalJobSeed;
 
   useEffect(() => {
-    setRequirement(null); setScopeDirty(false);
+    setRequirement(null); setScopeDirty(false); setPanel("target");
   }, [projectId, tableId, scenarioId]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -146,6 +148,7 @@ export function RequirementWorkspace() {
     pendingReturnField.current = positiveId("fieldId");
     setTableId(positiveId("tableId")); setFieldId(null); setScenarioId(positiveId("scenarioId")); setEvidenceOpen(false); setError(""); setNotice("");
     setActiveTab("structured");
+    if (positiveId("requirementId")) setPanel("scope");
   }, [projectId]);
   useEffect(() => {
     if (!projectId || !projection) return;
@@ -245,6 +248,10 @@ export function RequirementWorkspace() {
   }
 
   async function adoptDraft(kind: "business" | "technical") {
+    if (editorDirty) {
+      setError("请先保存人工修改，再采用系统候选。");
+      return;
+    }
     const mapping = kind === "business" ? selectedRecord?.business : selectedRecord?.lineage;
     if (!mapping) return;
     try {
@@ -280,25 +287,54 @@ export function RequirementWorkspace() {
     <>
       <main className="min-w-0">
         <div className="border-b border-line bg-white px-5 py-4">
-          <div className="flex items-end gap-4">
-            <div className="min-w-0 flex-1"><h1 className="text-xl font-semibold tracking-tight text-ink">监管需求文档</h1></div>
-            <button className="button-secondary" disabled={projectionQuery.isFetching} onClick={() => { void refreshWorkspace(); }} type="button"><RefreshCw size={15} />{projectionQuery.isFetching?"刷新中…":"刷新"}</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-xl font-semibold tracking-tight text-ink">需求工作台</h1>
+              <p className="mt-1 truncate text-xs text-slate-500">{selectedTable?.table_name || "未选择目标表"} · {records.length} 个字段{requirement ? " · "+requirement.name : ""}</p>
+            </div>
+            <button aria-expanded={inputPanelOpen} aria-controls="analysis-panel" className="button-secondary" onClick={() => setInputPanelOpen(open => !open)} type="button">
+              {inputPanelOpen ? <PanelLeftClose size={15}/> : <PanelLeftOpen size={15}/>}
+              {inputPanelOpen ? "收起分析栏" : "展开分析栏"}
+            </button>
+            <button aria-label="刷新工作台" className="button-secondary px-2 sm:px-3" disabled={projectionQuery.isFetching} onClick={() => { void refreshWorkspace(); }} type="button"><RefreshCw size={15} /><span className="hidden sm:inline">{projectionQuery.isFetching?"刷新中…":"刷新"}</span></button>
           </div>
         </div>
         <div className="px-5 pt-4">
           <StepBar hasTable={Boolean(tableId)} hasScenario={Boolean(scenarioId)} hasDraft={Boolean(projection?.records.some((record) => record.business?.has_ai_draft || record.lineage?.has_ai_draft))} hasFinal={Boolean(projection?.records.some((record) => record.business?.has_final || record.lineage?.has_final))} />
           {error || queryError ? <div className="mt-3 flex items-start gap-2 rounded-lg border border-coral-200 bg-coral-50 px-3 py-2 text-sm text-coral-700" role="alert"><AlertTriangle className="mt-0.5 shrink-0" size={16} />{error || queryError}</div> : null}
-          {notice ? <div className="mt-3 rounded-lg border border-pine-100 bg-pine-50 px-3 py-2 text-sm text-pine-800">{notice}</div> : null}
+          {notice ? <div className="mt-3 rounded-lg border border-pine-100 bg-pine-50 px-3 py-2 text-sm text-pine-800">{notice} {!tables.length && <Link href="/templates" className="ml-2 font-medium underline">导入监管模板</Link>}</div> : null}
         </div>
-        <div className="grid min-w-0 items-start gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]">
-          <div className={inputPanelOpen ? "min-w-0" : "hidden lg:block"}>
-          <div className="mb-2 flex items-center justify-between lg:hidden">
-            <span className="text-xs font-semibold text-slate-600">分析范围与资产</span>
-            <button aria-expanded={inputPanelOpen} className="button-secondary h-8 px-2.5 text-xs" onClick={() => setInputPanelOpen((open) => !open)} type="button">
-              {inputPanelOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
-              {inputPanelOpen ? "收起" : "展开"}
-            </button>
-          </div>
+        <div className={`grid min-w-0 items-start gap-4 p-4 sm:p-5 ${inputPanelOpen ? "xl:grid-cols-[320px_minmax(0,1fr)] lg:grid-cols-[284px_minmax(0,1fr)]" : "grid-cols-1"}`}>
+          <aside id="analysis-panel" hidden={!inputPanelOpen} className="min-w-0">
+            <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-line bg-white p-1" role="group" aria-label="分析工具">
+              {([["target", "目标字段"], ["scope", "范围生成"], ["delivery", "复核交付"]] as const).map(([key,label]) =>
+                <button key={key} type="button" aria-pressed={panel === key} onClick={() => setPanel(key)}
+                  className={`rounded-lg py-2 text-xs font-semibold ${panel === key ? "bg-pine text-white" : "text-slate-600 hover:bg-mist"}`}>{label}</button>
+              )}
+            </div>
+            <div hidden={panel !== "target"}>
+          <RequirementInputPanel key={tableId}
+            assetSummary={assetSummary}
+            businessJob={businessJob}
+            fieldId={fieldId}
+            fields={requirement ? fields.filter(field => requirement.field_ids.includes(field.id)) : fields}
+            generating={generating}
+            onFieldChange={changeField}
+            onGenerate={() => void generateDrafts()}
+            onScenarioChange={changeScenario}
+            onTableChange={changeTable}
+            scenarioId={scenarioId}
+            scenarios={scenarios}
+            selectedBusiness={selectedRecord?.business || null}
+            selectedField={selectedField}
+            selectedLineage={selectedRecord?.lineage || null}
+            tableId={tableId}
+            tables={tables}
+            technicalJob={technicalJob}
+            requirementMode={Boolean(requirement)}
+          />
+            </div>
+            <div hidden={panel !== "scope"}>
           <RequirementScopePanel key={`${projectId}:${tableId}:${scenarioId}`} projectId={projectId} tableId={tableId} scenarioId={scenarioId} fields={fields} onSelect={setRequirement} onDirty={setScopeDirty} contentVersion={scopedDocument.data?.revision?.content_version} />
           {requirement ? <RequirementScriptPanel key={`scripts:${projectId}:${requirement.id}:${scopedDocument.data?.revision?.content_version||0}`} projectId={projectId}
             requirementId={requirement.id} contentVersion={scopedDocument.data?.revision?.content_version||0}
@@ -309,6 +345,10 @@ export function RequirementWorkspace() {
             requirementId={requirement.id} contentVersion={scopedDocument.data?.revision?.content_version||0}
             currentFieldId={fieldId} fields={records.map(record=>record.field)} dirty={scopeDirty||editorDirty}
             onSelectField={changeField} onChanged={()=>{setEditorDirty(false);void refreshWorkspace();}}/> : null}
+            </div>
+            <div hidden={panel !== "delivery"}>
+              {!requirement && <div className="panel space-y-3 p-4 text-sm"><p>请先选择或保存需求范围，再复核并交付当前版本。</p>
+                <button className="button-secondary" type="button" onClick={() => setPanel("scope")}>选择需求范围</button></div>}
           {requirement ? <RequirementSnapshotsPanel key={`snapshots:${projectId}:${requirement.id}`} projectId={projectId} requirementId={requirement.id} version={requirement.version} contentHash={scopedDocument.isFetching?undefined:scopedDocument.data?.content_hash} dirty={scopeDirty||editorDirty} /> : null}
           {requirement ? <section className="panel mb-3 p-4" aria-label="需求完整性评估">
             <h2 className="text-sm font-semibold">需求缺口</h2>
@@ -327,27 +367,8 @@ export function RequirementWorkspace() {
           {requirement && scopedDocument.data?.script_basis ? <RequirementRecheckPanel key={`recheck:${projectId}:${requirement.id}`}
             projectId={projectId} requirementId={requirement.id} contentVersion={scopedDocument.data?.revision?.content_version||0}
             dirty={scopeDirty||editorDirty} onChanged={()=>{void refreshWorkspace();}}/> : null}
-          {inputPanelOpen ? <RequirementInputPanel
-            assetSummary={assetSummary}
-            businessJob={businessJob}
-            fieldId={fieldId}
-            fields={fields}
-            generating={generating}
-            onFieldChange={changeField}
-            onGenerate={() => void generateDrafts()}
-            onScenarioChange={changeScenario}
-            onTableChange={changeTable}
-            scenarioId={scenarioId}
-            scenarios={scenarios}
-            selectedBusiness={selectedRecord?.business || null}
-            selectedField={selectedField}
-            selectedLineage={selectedRecord?.lineage || null}
-            tableId={tableId}
-            tables={tables}
-            technicalJob={technicalJob}
-            requirementMode={Boolean(requirement)}
-          /> : null}
-          </div>
+            </div>
+          </aside>
           <div className="relative min-w-0">
             {detailQuery.isFetching ? <div className="absolute inset-x-0 top-0 z-20 flex h-14 items-center justify-center border-b border-line bg-white/90 text-xs text-slate-500 backdrop-blur">正在读取字段口径与来源映射…</div> : null}
             <DocumentPreview
@@ -396,10 +417,10 @@ function StepBar({ hasTable, hasScenario, hasDraft, hasFinal }: { hasTable: bool
     { label: "选择监管目标", done: hasTable },
     { label: "配置分析范围", done: hasTable && hasScenario },
     { label: "AI 口径分析", done: hasDraft },
-    { label: "人工校核与导出", done: hasFinal }
+    { label: "已有确认内容", done: hasFinal }
   ];
   const active = Math.max(0, steps.findIndex((step) => !step.done));
-  return <div className="panel grid grid-cols-2 gap-3 px-4 py-3 lg:flex lg:items-center">{steps.map((step, index) => <div className="contents" key={step.label}><div className="flex min-w-0 items-center gap-2 lg:min-w-[145px]"><span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${step.done || index === active ? "border-pine bg-pine text-white" : "border-slate-300 bg-white text-slate-400"}`}>{step.done ? "✓" : index + 1}</span><span className={`text-xs font-semibold ${step.done ? "text-pine-700" : index === active ? "text-ink" : "text-slate-400"}`}>{step.label}</span></div>{index < steps.length - 1 ? <div className={`mx-2 hidden h-px flex-1 lg:block ${step.done ? "bg-pine-300" : "bg-line"}`} /> : null}</div>)}</div>;
+  return <div className="panel grid grid-cols-2 gap-3 px-4 py-3 xl:flex xl:items-center">{steps.map((step, index) => <div className="contents" key={step.label}><div className="flex min-w-0 items-center gap-2 lg:min-w-[114px]"><span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${step.done || index === active ? "border-pine bg-pine text-white" : "border-slate-300 bg-white text-slate-400"}`}>{step.done ? "✓" : index + 1}</span><span className={`text-xs font-semibold ${step.done ? "text-pine-700" : index === active ? "text-ink" : "text-slate-400"}`}>{step.label}</span></div>{index < steps.length - 1 ? <div className={`mx-2 hidden h-px flex-1 xl:block ${step.done ? "bg-pine-300" : "bg-line"}`} /> : null}</div>)}</div>;
 }
 
 function WorkspaceSkeleton() {

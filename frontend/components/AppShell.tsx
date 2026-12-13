@@ -1,42 +1,18 @@
 "use client";
 
 import {
-  Bell,
-  BookOpenCheck,
-  BrainCircuit,
-  Building2,
-  ChartNoAxesCombined,
-  ClipboardCheck,
-  Database,
-  FileOutput,
-  FileUp,
-  FileSpreadsheet,
-  FolderKanban,
-  GitBranch,
-  History,
-  Landmark,
-  Layers3,
-  LayoutGrid,
-  LibraryBig,
-  ListChecks,
-  ListTree,
-  LogOut,
-  Menu,
-  PackageCheck,
-  ScrollText,
-  Settings2,
-  ShieldCheck,
-  TableProperties,
-  Workflow,
-  X
+  Bell, BookOpenCheck, BrainCircuit, ChartNoAxesCombined, ClipboardCheck, FileOutput,
+  FileSpreadsheet, FolderKanban, GitBranch, History, Landmark, LayoutGrid, LibraryBig,
+  LogOut, Menu, MessageSquareText, ScrollText, Settings2, ShieldCheck, Workflow, X
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ProjectProvider, ProjectSelector, useProjectWorkspace } from "@/components/ProjectContext";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { NavigationContext } from "@/components/NavigationAccess";
 import { ProjectJobsSummary, apiGet, clearSession } from "@/lib/api";
 import {
   isResourcesPath,
@@ -52,43 +28,41 @@ type NavItem = {
   label: string;
   icon: typeof Bell;
   audience?: NavigationAudience;
-  children?: NavItem[];
-  /** Prefix used for the active check when it differs from href. */
   match?: string;
 };
 
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV_GROUPS: NavGroup[] = [
-  { label: "核心任务", items: [
-    { href: "/workspace", label: "需求文档", icon: FileSpreadsheet },
+  { label: "项目协作", items: [
+    { href: "/overview", label: "项目首页", icon: LayoutGrid },
+    { href: "/workspace", label: "需求工作台", icon: FileSpreadsheet },
+    { href: "/work", label: "我的审核", icon: ClipboardCheck },
+    { href: "/questions", label: "待确认问题", icon: MessageSquareText },
+    { href: "/deliverables", label: "交付成果", icon: FileOutput }
+  ] },
+  { label: "数据治理", items: [
+    { href: "/resources", label: "资料与数据", icon: LibraryBig },
     { href: "/lineage/nebula", match: "/lineage", label: "数据血缘", icon: GitBranch, audience: "technical" },
-    { href: "/resources", label: "资料与数据", icon: LibraryBig, children: [
-      { href: "/resources/architecture", label: "数据架构与表归属", icon: Layers3, audience: "technical" },
-      { href: "/resources/import", label: "统一批量导入", icon: FileUp, audience: "technical" }
-    ] }
+    { href: "/semantics", label: "语义目录", icon: BookOpenCheck },
+    { href: "/quality", label: "质量期望", icon: ShieldCheck },
+    { href: "/tasks", label: "安全查询", icon: Workflow, audience: "technical" }
+  ] },
+  { label: "管理与运行", items: [
+    { href: "/projects", label: "项目管理", icon: FolderKanban },
+    { href: "/jobs", label: "后台任务", icon: History, audience: "technical" },
+    { href: "/ai", label: "AI 能力中心", icon: BrainCircuit, audience: "admin" },
+    { href: "/cockpit", label: "监管概览", icon: ChartNoAxesCombined, audience: "cockpit" },
+    { href: "/uat", label: "验收管理", icon: ShieldCheck, audience: "admin" },
+    { href: "/audit", label: "操作审计", icon: ScrollText, audience: "admin" },
+    { href: "/admin", label: "系统管理", icon: Settings2, audience: "admin" }
   ] }
-];
-const SECONDARY_NAV: NavItem[] = [
-  { href: "/model-profiles", label: "模型配置", icon: BrainCircuit, audience: "admin" },
-  { href: "/prompt-versions", label: "提示模板版本", icon: History, audience: "admin" },
-  { href: "/projects", label: "项目管理", icon: FolderKanban },
-  { href: "/work", label: "审核与我的工作", icon: ClipboardCheck },
-  { href: "/cockpit", label: "监管概览", icon: ChartNoAxesCombined, audience: "cockpit" },
-  { href: "/semantics", label: "语义目录", icon: BookOpenCheck },
-  { href: "/quality", label: "质量期望", icon: ShieldCheck },
-  { href: "/evaluations", label: "生成评测", icon: ChartNoAxesCombined, audience: "admin" },
-  { href: "/tasks", label: "安全查询", icon: Workflow, audience: "technical" },
-  { href: "/deliverable-templates", label: "交付模板", icon: FileSpreadsheet, audience: "admin" },
-  { href: "/uat", label: "验收管理", icon: ShieldCheck, audience: "admin" },
-  { href: "/notifications", label: "通知", icon: Bell },
-  { href: "/jobs", label: "后台任务", icon: History, audience: "technical" },
-  { href: "/audit", label: "审计", icon: ScrollText, audience: "admin" },
-  { href: "/admin", label: "系统配置", icon: Settings2, audience: "admin" }
 ];
 
 function isActive(pathname: string, item: NavItem) {
   if (item.href === "/resources") return isResourcesPath(pathname);
+  if (item.href === "/ai" && /^\/(model-profiles|prompt-versions|evaluations)(\/|$)/.test(pathname)) return true;
+  if (item.href === "/deliverables" && /^\/(export|deliverable-templates)(\/|$)/.test(pathname)) return true;
   const prefix = item.match || item.href;
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
@@ -102,82 +76,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 function SidebarNav({ access, pathname, runningJobs = 0 }: { access: NavigationAccess; pathname: string; runningJobs?: number }) {
   const canSee = (item: NavItem) => canViewNavigationAudience(item.audience, access);
   const primaryGroups = NAV_GROUPS.map((group) => ({ ...group, items: group.items.filter(canSee) })).filter((group) => group.items.length);
-  const secondaryItems = SECONDARY_NAV.filter(canSee);
-  const secondaryActive = secondaryItems.some((item) => isActive(pathname, item));
-  const [secondaryOpen, setSecondaryOpen] = useState(secondaryActive);
-  useEffect(() => { if (secondaryActive) setSecondaryOpen(true); }, [secondaryActive]);
   return (
-    <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
-      {primaryGroups.map((group) => (
-        <div key={group.label}>
-          <div className="px-3 pb-1.5 pt-2 text-[11px] font-medium tracking-wider text-emerald-100/40">{group.label}</div>
-          <div className="space-y-0.5">
-            {group.items.map((item) => {
+    <nav aria-label="主导航" className="flex-1 space-y-5 overflow-y-auto px-3 py-5">
+      {primaryGroups.map(group => (
+        <section key={group.label}>
+          <h2 className="mb-2 px-3 text-xs font-medium tracking-widest text-slate-400">{group.label}</h2>
+          <div className="space-y-1">
+            {group.items.map(item => {
               const active = isActive(pathname, item);
               const Icon = item.icon;
-              const children = (item.children || []).filter(canSee);
-              return (
-                <div key={item.href}>
-                  <Link
-                    className={`group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition ${
-                      active ? "bg-white/[0.09] text-white" : "text-emerald-50/65 hover:bg-white/[0.05] hover:text-white"
-                    }`}
-                    href={item.href}
-                  >
-                    <Icon className={active ? "text-pine-300" : "text-emerald-100/40 transition group-hover:text-emerald-100/75"} size={16} />
-                    {item.label}
-                    {item.href === "/jobs" && runningJobs > 0 ? (
-                      <span className="ml-auto min-w-5 rounded-full bg-amber-300 px-1.5 text-center text-[10px] font-bold leading-5 text-amber-950" aria-label={`${runningJobs} 个活动任务`}>
-                        {runningJobs > 99 ? "99+" : runningJobs}
-                      </span>
-                    ) : null}
-                  </Link>
-                  {children.length ? <div className="ml-4 mt-0.5 space-y-0.5 border-l border-white/[0.08] pl-2">
-                    {children.map((child) => {
-                      const childActive = isActive(pathname, child);
-                      const ChildIcon = child.icon;
-                      return <Link className={`group flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[12px] transition ${childActive ? "bg-white/[0.08] text-white" : "text-emerald-50/55 hover:bg-white/[0.05] hover:text-white"}`} href={child.href} key={child.href}>
-                        <ChildIcon className={childActive ? "text-pine-300" : "text-emerald-100/35"} size={14} />{child.label}
-                      </Link>;
-                    })}
-                  </div> : null}
-                </div>
-              );
+              return <Link aria-current={active ? "page" : undefined} key={item.href} href={item.href}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${active
+                  ? "bg-[#185353] font-semibold text-white ring-1 ring-inset ring-teal-200/10"
+                  : "text-slate-300 hover:bg-white/10 hover:text-white"}`}>
+                <Icon size={17} className={active ? "text-teal-200" : "text-slate-400"} />
+                {item.label}
+                {item.href === "/jobs" && runningJobs > 0 ? <span className="ml-auto rounded bg-amber-200 px-1.5 text-xs text-amber-950">{runningJobs}</span> : null}
+              </Link>;
             })}
           </div>
-        </div>
+        </section>
       ))}
-      {secondaryItems.length ? <details className="group border-t border-white/[0.06] pt-3" onToggle={(event) => setSecondaryOpen(event.currentTarget.open)} open={secondaryOpen}>
-        <summary className="mx-1 flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-[12px] font-medium text-emerald-50/45 hover:bg-white/[0.05] hover:text-white">
-          <Settings2 size={15} />设置
-          <span className="ml-auto text-[10px] transition group-open:rotate-180">⌄</span>
-        </summary>
-        <div className="mt-1 space-y-0.5">
-          {secondaryItems.map((item) => {
-            const active = isActive(pathname, item);
-            const Icon = item.icon;
-            return (
-              <Link className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[12px] transition ${active ? "bg-white/[0.09] text-white" : "text-emerald-50/55 hover:bg-white/[0.05] hover:text-white"}`} href={item.href} key={item.href}>
-                <Icon size={15} />{item.label}
-                {item.href === "/jobs" && runningJobs > 0 ? <span className="ml-auto rounded-full bg-amber-300 px-1.5 text-[9px] font-bold text-amber-950">{runningJobs}</span> : null}
-              </Link>
-            );
-          })}
-        </div>
-      </details> : null}
     </nav>
   );
 }
 
 function SidebarBrand() {
   return (
-    <Link className="flex h-[70px] items-center gap-3 border-b border-white/[0.06] px-5" href="/workspace">
+    <Link className="flex h-16 items-center gap-3 border-b border-white/[0.06] px-5" href="/overview">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-pine-500 text-white shadow-md shadow-pine-950/40">
         <Landmark size={18} />
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-sm font-semibold text-white">监管数据智能治理平台</span>
-        <span className="block text-[11px] text-emerald-100/50">需求文档 · 数据血缘</span>
+        <span className="block truncate text-sm font-semibold text-white">一表通</span>
+        <span className="block text-[11px] text-emerald-100/50">监管数据智能治理平台</span>
       </span>
     </Link>
   );
@@ -185,7 +117,7 @@ function SidebarBrand() {
 
 function SidebarFooter() {
   return (
-    <div className="border-t border-white/5 px-5 py-3 text-[11px] leading-relaxed text-emerald-100/35">
+    <div className="border-t border-white/5 px-5 py-3 text-[11px] leading-relaxed text-slate-400">
       银行内网业务系统 · 人工确认优先
     </div>
   );
@@ -194,7 +126,7 @@ function SidebarFooter() {
 function ShellContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { projectId, selectedProject } = useProjectWorkspace();
+  const { projectId, selectedProject, loadError, refreshProjects } = useProjectWorkspace();
   const [user, setUser] = useState<{
     display_name?: string | null;
     username: string;
@@ -206,6 +138,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
     };
   } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawer = useRef<HTMLDialogElement>(null);
   const jobsQuery = useQuery({
     queryKey:["project-jobs-summary",projectId],
     queryFn:({signal})=>apiGet<ProjectJobsSummary>(`/projects/${projectId}/jobs/summary`,{signal}),
@@ -232,7 +165,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
   }, [projectId]);
 
   useEffect(() => {
-    setDrawerOpen(false);
+    drawer.current?.close();
   }, [pathname]);
   const displayName = user?.display_name || user?.username || "未登录";
   const navigationAccess = navigationAccessForProject(user, projectId);
@@ -244,45 +177,40 @@ function ShellContent({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-mist">
-      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 flex-col bg-gradient-to-b from-[#102a30] to-[#0a1f22] lg:flex">
+      <aside className="sticky top-0 hidden h-screen w-[218px] shrink-0 flex-col bg-[#112432] lg:flex">
         <SidebarBrand />
         <SidebarNav access={navigationAccess} pathname={pathname} runningJobs={runningJobs} />
         <SidebarFooter />
       </aside>
 
-      {drawerOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div aria-hidden className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 flex w-64 flex-col bg-gradient-to-b from-[#102620] to-[#0a1b16] shadow-pop">
-            <div className="flex items-center justify-between pr-3">
-              <SidebarBrand />
-              <button aria-label="关闭导航" className="button-ghost h-9 w-9 px-0 text-emerald-100/70 hover:bg-white/10 hover:text-white" onClick={() => setDrawerOpen(false)} type="button">
-                <X size={18} />
-              </button>
-            </div>
-            <SidebarNav access={navigationAccess} pathname={pathname} runningJobs={runningJobs} />
-            <SidebarFooter />
-          </aside>
-        </div>
-      ) : null}
+      <dialog ref={drawer} aria-label="移动导航" className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-64 bg-[#112432] backdrop:bg-slate-950/50"
+        onClose={() => setDrawerOpen(false)} onClick={event => {
+          if (event.target === drawer.current || (event.target as Element).closest("a")) drawer.current?.close();
+        }}>
+        {drawerOpen && <div className="flex h-full flex-col">
+          <div className="flex items-center justify-between pr-3">
+            <SidebarBrand />
+            <button aria-label="关闭导航" className="p-2 text-white" onClick={() => drawer.current?.close()} type="button"><X size={18} /></button>
+          </div>
+          <SidebarNav access={navigationAccess} pathname={pathname} runningJobs={runningJobs} />
+          <SidebarFooter />
+        </div>}
+      </dialog>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur">
-          <div className="flex h-[70px] items-center gap-3 px-4 lg:px-6">
-            <button aria-label="打开导航" className="button-ghost h-9 w-9 px-0 lg:hidden" onClick={() => setDrawerOpen(true)} type="button">
+          <div className="flex h-16 items-center gap-1 px-2 sm:gap-3 sm:px-4 lg:px-6">
+            <button aria-label="打开导航" className="button-ghost h-9 w-9 px-0 lg:hidden" onClick={() => { setDrawerOpen(true); drawer.current?.showModal(); }} type="button">
               <Menu size={18} />
             </button>
-            <div className="hidden min-w-0 items-baseline gap-2 md:flex">
+            <div className="hidden min-w-0 items-baseline gap-2 xl:flex">
               <span className="truncate text-sm font-medium text-ink">{selectedProject?.bank_name || "未选择机构"}</span>
               {selectedProject ? <span className="truncate text-xs text-slate-400">{selectedProject.name}</span> : null}
             </div>
             <div className="flex-1" />
             <GlobalSearch projectId={projectId} />
-            <Link className="hidden items-center gap-2 rounded-full border border-pine-100 bg-pine-50 px-3 py-1.5 text-[11px] font-medium text-pine-700 xl:flex" href="/jobs">
-              <span className={`h-1.5 w-1.5 rounded-full ${runningJobs ? "bg-gold-500" : "bg-pine-400"}`} />
-              {runningJobs ? `${runningJobs} 个后台任务运行中` : "后台任务正常"}
-            </Link>
-            <ProjectSelector className="w-32 sm:w-52" />
+            <Link href="/notifications" aria-label="通知" className="button-ghost w-9 px-0"><Bell size={17}/></Link>
+            <ProjectSelector className="min-w-0 max-w-[35vw] sm:w-52" />
             <div className="flex items-center gap-1 sm:gap-2 sm:border-l sm:border-line sm:pl-3">
               <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-pine-100 text-sm font-semibold text-pine-700 sm:flex">
                 {displayName.slice(0, 1)}
@@ -296,7 +224,10 @@ function ShellContent({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
-        <ProjectContentBoundary>{children}</ProjectContentBoundary>
+        {loadError && pathname !== "/overview" && <div role="alert" className="flex items-center justify-between bg-coral-50 px-4 py-2 text-sm text-coral-700">
+          {loadError}<button className="underline" onClick={() => void refreshProjects()}>重新加载</button>
+        </div>}
+        <NavigationContext.Provider value={navigationAccess}><ProjectContentBoundary>{children}</ProjectContentBoundary></NavigationContext.Provider>
       </div>
     </div>
   );
@@ -304,8 +235,11 @@ function ShellContent({ children }: { children: React.ReactNode }) {
 
 function ProjectContentBoundary({ children }: { children: React.ReactNode }) {
   const { projectId } = useProjectWorkspace();
+  const pathname = usePathname();
+  const pathId = Number(pathname.match(/^\/projects\/(\d+)\//)?.[1]);
   // A project switch must never leave the previous project's page state mounted
   // while the next project starts loading. The keyed boundary immediately drops
   // rendered sensitive state; page fetches then begin from their empty state.
+  if (pathId && pathId !== projectId) return <p role="status" className="p-6">请选择有权访问的项目。</p>;
   return <div className="flex-1" key={`project-scope-${projectId ?? "none"}`}>{children}</div>;
 }

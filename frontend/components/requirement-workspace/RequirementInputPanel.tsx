@@ -2,6 +2,7 @@
 
 import { ArrowRight, Building2, Database, FileText, Layers3, Sparkles, Table2 } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { AiStatus } from "@/components/requirement-workspace/AiStatus";
 import type {
@@ -53,13 +54,18 @@ export function RequirementInputPanel({
   onGenerate: () => void;
   requirementMode?: boolean;
 }) {
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  const visibleFields = fields.filter(field =>
+    [field.field_code, field.field_name].some(value => value?.toLowerCase().includes(term))
+  );
   const contextText = selectedBusiness?.business_definition || selectedField?.regulatory_refined_definition || selectedField?.regulatory_description || selectedField?.field_definition || "";
   const canGenerate = Boolean(selectedField && scenarioId);
 
   return (
     <div className="space-y-3">
       <section className="panel overflow-hidden">
-        <PanelHeader title="① 报送目标" meta="真实项目范围" />
+        <PanelHeader title="报送目标" meta="" />
         <div className="space-y-3 p-4">
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold text-slate-600">一表通目标表</span>
@@ -76,11 +82,14 @@ export function RequirementInputPanel({
             </select>
           </label>
           <div className="rounded-lg border border-line bg-mist/60 p-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink"><Table2 className="text-pine" size={15} />目标字段</div>
-            <div className="mt-2 max-h-40 space-y-1 overflow-y-auto pr-1">
-              {fields.map((field) => (
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink"><Table2 className="text-pine" size={15} />目标字段 <span className="ml-auto tabular-nums">{visibleFields.length} / {fields.length}</span></div>
+            <input className="control mt-2" type="search" placeholder="按字段名或编码搜索" aria-label="搜索目标字段" value={search} onChange={event => setSearch(event.target.value)}/>
+            <div className="mt-2 max-h-60 space-y-1 overflow-y-auto pr-1">
+              {visibleFields.map((field) => (
                 <button
                   className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs transition ${field.id === fieldId ? "bg-pine text-white" : "bg-white text-slate-600 hover:bg-pine-50 hover:text-pine-800"}`}
+                  aria-pressed={field.id === fieldId}
+                  title={field.field_code+" "+field.field_name}
                   key={field.id}
                   onClick={() => onFieldChange(field.id)}
                   type="button"
@@ -90,6 +99,7 @@ export function RequirementInputPanel({
                   <ArrowRight size={13} />
                 </button>
               ))}
+              {fields.length > 0 && !visibleFields.length && <p className="py-3 text-center text-xs">没有匹配字段</p>}
               {!fields.length ? <p className="py-4 text-center text-xs text-slate-500">当前目标表没有字段</p> : null}
             </div>
           </div>
@@ -97,7 +107,7 @@ export function RequirementInputPanel({
       </section>
 
       <section className="panel overflow-hidden">
-        <PanelHeader title="② 项目资料与数据" meta="已登记资产" />
+        <PanelHeader title="项目资料与数据" meta="已登记资产" />
         <div className="space-y-2 p-4">
           <AssetRow icon={Building2} label="业务源系统" value={assetSummary.business_system_count ? `${assetSummary.business_system_count} 个已启用` : "尚未维护"} available={assetSummary.business_system_count > 0} href="/business-systems" />
           <AssetRow icon={Database} label="只读数据源" value={assetSummary.healthy_datasource_count ? `${assetSummary.healthy_datasource_count} 个连接正常` : assetSummary.datasource_count ? "连接状态待检查" : "尚未配置"} available={assetSummary.healthy_datasource_count > 0} href="/datasources" />
@@ -107,13 +117,13 @@ export function RequirementInputPanel({
       </section>
 
       <section className="panel overflow-hidden">
-        <PanelHeader title="③ 字段定义参考" meta="来自已有字段与场景口径" />
+        <PanelHeader title="字段定义参考" meta="来自已有字段与场景口径" />
         <div className="p-4">
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold text-slate-600">当前字段定义（只读参考）</span>
             <textarea className="control min-h-28 resize-y bg-mist/50 leading-6" readOnly value={contextText} placeholder="当前字段尚无监管定义或业务口径，请进入字段场景工作台补充。" />
           </label>
-          <p className="mt-1.5 text-[11px] leading-5 text-slate-500">需求背景请在上方“需求说明与生成范围”中填写并保存；字段口径在右侧编辑。</p>
+          <p className="mt-1.5 text-[11px] leading-5 text-slate-500">在“范围生成”中维护需求说明，选择字段后可编辑口径。</p>
           {!requirementMode ? <><div className="mt-3"><AiStatus businessJob={businessJob} technicalJob={technicalJob} /></div>
           <button className="button-primary mt-3 h-10 w-full" disabled={!canGenerate || generating} onClick={onGenerate} type="button">
             <Sparkles size={16} />

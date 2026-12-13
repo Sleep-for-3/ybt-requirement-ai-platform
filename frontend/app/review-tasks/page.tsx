@@ -41,7 +41,9 @@ function isVisibleInMode(task: Task, mode: FilterMode) {
 
 export default function Page() {
   const {projectId}=useProjectWorkspace();
-  const [items, setItems] = useState<Task[]>([]);
+  const [allItems, setItems] = useState<Task[]>([]);
+  const [allProjects, setAllProjects] = useState(false);
+  const items = useMemo(() => allItems.filter(item => allProjects || !projectId || item.project_id === projectId), [allItems, projectId, allProjects]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionId, setActionId] = useState<number | null>(null);
@@ -52,17 +54,19 @@ export default function Page() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setQuery(params.get("q") || "");
+    setAllProjects(params.get("scope") === "all");
     const requested = params.get("status") as FilterMode | null;
     if (requested && ["all", "pending", "claimed", "returned", "soon"].includes(requested)) setMode(requested);
   }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (allProjects) params.set("scope", "all"); else params.delete("scope");
     if (query.trim()) params.set("q", query.trim()); else params.delete("q");
     if (mode !== "all") params.set("status", mode); else params.delete("status");
     const suffix = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${suffix ? `?${suffix}` : ""}`);
-  }, [mode, query]);
+  }, [mode, query, allProjects]);
 
   async function reload() {
     setLoading(true);
@@ -97,21 +101,22 @@ export default function Page() {
   const visible = useMemo(() => items.filter((task) => {
     if (!isVisibleInMode(task, mode)) return false;
     if (!normalized) return true;
-    return [task.step_key, task.task_type, task.target_type, String(task.target_id), String(task.project_id)]
-      .some((value) => value.toLocaleLowerCase().includes(normalized));
+    return [workflowStepLabel(task.step_key), targetTypeLabel(task.target_type), task.step_key, task.task_type, task.target_type, String(task.target_id), String(task.project_id)]
+      .some((value) => String(value || "").toLocaleLowerCase().includes(normalized));
   }), [items, mode, normalized]);
   const returnedCount = items.filter((task) => task.status === "returned").length;
   const soonCount = items.filter((task) => dueState(task.due_at) === "overdue" || dueState(task.due_at) === "soon").length;
   const returnTo = useMemo(() => {
     const params = new URLSearchParams();
+    if (allProjects) params.set("scope", "all"); else params.delete("scope");
     if (query.trim()) params.set("q", query.trim());
     if (mode !== "all") params.set("status", mode);
     return `/work${params.toString() ? `?${params.toString()}` : ""}`;
-  }, [mode, query]);
+  }, [mode, query, allProjects]);
 
   return (
     <main>
-      <WorkspaceHeader title="我的工作" meta={`${items.length} 个需要你处理的审核任务`} />
+      <WorkspaceHeader title="我的审核" meta={`${allProjects || !projectId ? "全部项目" : "当前项目"} · ${items.length} 个分派给我的审核任务`} actions={projectId && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allProjects} onChange={event => setAllProjects(event.target.checked)}/>全部项目</label>} />
       <div className="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
         {projectId&&<RequirementImpactQueue key={projectId} projectId={projectId}/>}
         <section className="panel p-4">

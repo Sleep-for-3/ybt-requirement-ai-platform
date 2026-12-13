@@ -14,6 +14,10 @@ const TECHNICAL_PERMISSIONS = new Set([
 ]);
 
 const SECTIONS = [
+  ["/ai", "AI 能力中心"],
+  ["/notifications", "通知"],
+  ["/audit", "操作审计"],
+  ["/cockpit", "监管概览"],
   ["/deliverable-templates", "交付模板"],
   ["/historical-calibers", "历史口径"],
   ["/templates", "监管目标模板"],
@@ -22,7 +26,7 @@ const SECTIONS = [
   ["/review-tasks", "我的工作"],
   ["/datasources", "数据源"],
   ["/deliverables", "交付成果"],
-  ["/evaluations", "RAG 评测"],
+  ["/evaluations", "生成与检索评测"],
   ["/semantics", "监管语义"],
   ["/quality", "质量期望"],
   ["/questions", "待确认问题"],
@@ -98,6 +102,12 @@ export function navigationTrailForPath(pathname, queryString = "") {
       parentLabel: parentHref === "/knowledge/documents" ? "知识文档" : RESOURCE_MODULES[parentHref] || "资料与数据" };
   }
 
+  if (["/prompt-versions", "/model-profiles", "/evaluations"].includes(pathname)) {
+    return { parentHref: "/ai", sectionHref: "/ai", sectionLabel: "AI 能力中心" };
+  }
+  if (["/export", "/deliverable-templates"].includes(pathname)) {
+    return { parentHref: "/deliverables", sectionHref: "/deliverables", sectionLabel: "交付成果" };
+  }
   const section = SECTIONS.find(([route]) => pathname === route || pathname.startsWith(`${route}/`));
   let parent = DETAIL_PARENTS.find(([pattern]) => pattern.test(pathname));
   let resolvedSection = section;
