@@ -5,3 +5,4 @@
 Dockerfile text eol=lf
 Dockerfile.* text eol=lf
 *.dockerfile text eol=lf
+/release-revision.txt export-subst

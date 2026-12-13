@@ -3,12 +3,12 @@
 import { Download } from "lucide-react";
 import { useState } from "react";
 
-import { ProjectSelector, useProjectWorkspace } from "@/components/ProjectContext";
+import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiDownload } from "@/lib/api";
 
 export default function ExportPage() {
-  const { projectId } = useProjectWorkspace();
+  const { projectId, selectedProject } = useProjectWorkspace();
   const [message, setMessage] = useState("");
 
   async function download() {
@@ -36,10 +36,7 @@ export default function ExportPage() {
             <h2 className="text-[15px] font-semibold text-ink">导出交付工作簿</h2>
           </div>
           <div className="panel-body">
-            <label className="text-sm font-medium text-ink">项目</label>
-            <div className="mt-2">
-              <ProjectSelector className="w-full" />
-            </div>
+            <p className="text-sm text-slate-600">{selectedProject?.name || "请在顶栏选择项目"}</p>
             <button className="button-primary mt-4" disabled={!projectId} onClick={download}>
               <Download size={16} />
               导出业务口径及技术溯源表

@@ -1,12 +1,20 @@
 import asyncio
 
+import pytest
+
 from app.models import Project, RagEvaluationCase, RagEvaluationRun, RetrievalLog
 from app.services.evaluation import rag_evaluator
 
 
+@pytest.mark.parametrize("status, text, expected", [
+    ("grounded", "余额规则", 1.0),
+    ("degraded", "服务不可用", 0.0),
+    ("needs_confirmation", "余额规则", 0.0),
+    ("grounded", "仅有引用", 0.0),
+])
 def test_semantic_evaluation_records_modes_latency_percentiles_and_quality_metrics(
     db_session,
-    monkeypatch,
+    monkeypatch, status, text, expected,
 ):
     project = Project(name="评测项目")
     db_session.add(project)
@@ -19,6 +27,7 @@ def test_semantic_evaluation_records_modes_latency_percentiles_and_quality_metri
             query_text=f"问题-{index}",
             expected_knowledge_unit_ids_json=[index],
             expected_answer_keywords_json=["余额"],
+            assertions_json=[{"assertion_type": "required_terms", "expected": ["余额"]}],
             enabled=True,
         )
         for index in (10, 30)
@@ -52,7 +61,8 @@ def test_semantic_evaluation_records_modes_latency_percentiles_and_quality_metri
         db.refresh(log)
         return {
             "retrieval_log_id": log.id,
-            "answer": "余额规则",
+            "answer": text,
+            "answer_status": status,
             "citations": [{"knowledge_unit_id": unit_id, "quoted_content": "余额规则"}],
             "unsupported_claims": [],
             "open_questions": [],
@@ -69,7 +79,20 @@ def test_semantic_evaluation_records_modes_latency_percentiles_and_quality_metri
     assert metrics["recall_at_10"] == 1.0
     assert metrics["mrr"] == 1.0
     assert metrics["citation_coverage"] == 1.0
-    assert metrics["answer_correctness"] == 1.0
+    assert metrics["answer_correctness"] == expected
+    assert metrics["keyword_coverage"] == expected
+    assert metrics["degraded_count"] == (2 if status == "degraded" else 0)
     assert metrics["retrieval_latency_p50_ms"] == 20.0
     assert metrics["retrieval_latency_p95_ms"] == 29.0
     assert metrics["failed_query_count"] == 0
+
+    if status == "grounded" and expected == 1.0:
+        for count in (1, 0):
+            cases[count].expected_knowledge_unit_ids_json = []
+            rerun = RagEvaluationRun(project_id=project.id, run_name=f"references-{count}", status="pending")
+            db_session.add(rerun)
+            db_session.commit()
+            summary = asyncio.run(rag_evaluator.run_evaluation(db_session, rerun)).summary_metrics_json
+            assert summary["retrieval_reference_count"] == count
+            for metric in ("recall_at_5", "recall_at_10", "mrr"):
+                assert summary[metric] == (1.0 if count else None)

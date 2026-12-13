@@ -37,14 +37,14 @@ export function SelectedFieldEditor({
   const technicalLocked = isMappingLocked(record.lineage?.tech_confirm_status);
 
   useEffect(() => {
-    if (saveStateRef.current === "dirty" || saveStateRef.current === "saving") return;
+    if (["dirty", "saving", "error"].includes(saveStateRef.current)) return;
     setBusinessFinal(initialBusinessFinal);
     setTechnicalFinal(initialTechnicalFinal);
   }, [initialBusinessFinal, initialTechnicalFinal]);
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (saveState !== "dirty") return;
+      if (!["dirty", "saving", "error"].includes(saveState)) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -67,10 +67,10 @@ export function SelectedFieldEditor({
     onError("");
     try {
       const actions: Promise<unknown>[] = [];
-      if (record.business && !businessLocked) {
+      if (record.business && !businessLocked && businessFinal !== initialBusinessFinal) {
         actions.push(apiPut(`/scenario-business-mappings/${record.business.id}`, { final_content: businessFinal }));
       }
-      if (record.lineage && !technicalLocked) {
+      if (record.lineage && !technicalLocked && technicalFinal !== initialTechnicalFinal) {
         actions.push(apiPut(`/scenario-technical-lineages/${record.lineage.id}`, { final_content: technicalFinal }));
       }
       if (!actions.length) {
@@ -90,15 +90,15 @@ export function SelectedFieldEditor({
   return (
     <section aria-label="当前字段编辑器" className="rounded-lg border border-line bg-slate-50/70 p-3">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h3 className="text-xs font-semibold text-ink">AI 草稿与人工最终口径</h3><p className="mt-1 text-[10px] text-slate-500">编辑状态下沉到当前字段，不触发字段列表和文档表格逐字重渲染。</p></div>
+        <div><h3 className="text-xs font-semibold text-ink">AI 草稿与人工最终口径</h3><p className="mt-1 text-xs text-slate-500">采用候选后仍需人工核对，保存后可继续处理下一字段。</p></div>
         <SaveStateText state={saveState} />
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 xl:grid-cols-2">
         <MappingEditor
           aiDraft={record.business?.ai_generated_content || ""}
           finalContent={businessFinal}
           label="业务口径"
-          locked={businessLocked}
+          locked={businessLocked} disabled={!detailReady || !record.business || saveState === "saving"}
           onAdopt={onAdoptBusiness}
           onChange={(value) => {
             setBusinessFinal(value);
@@ -110,7 +110,7 @@ export function SelectedFieldEditor({
           aiDraft={record.lineage?.ai_generated_content || ""}
           finalContent={technicalFinal}
           label="技术溯源"
-          locked={technicalLocked}
+          locked={technicalLocked} disabled={!detailReady || !record.lineage || saveState === "saving"}
           onAdopt={onAdoptTechnical}
           onChange={(value) => {
             setTechnicalFinal(value);
@@ -120,14 +120,14 @@ export function SelectedFieldEditor({
         />
       </div>
       <div className="mt-3 flex justify-end">
-        <button className="button-primary" disabled={saveState === "saving" || (businessLocked && technicalLocked) || (!record.business && !record.lineage)} onClick={() => void save()} type="button"><Save size={15} />保存人工最终内容</button>
+        <button className="button-primary" disabled={!detailReady || !["dirty", "error"].includes(saveState) || (businessLocked && technicalLocked) || (!record.business && !record.lineage)} onClick={() => void save()} type="button"><Save size={15} />保存人工最终内容</button>
       </div>
     </section>
   );
 }
 
-function MappingEditor({ label, status, aiDraft, finalContent, locked, onAdopt, onChange }: { label: string; status: string; aiDraft: string; finalContent: string; locked: boolean; onAdopt: () => void; onChange: (value: string) => void }) {
-  return <div className="rounded-lg border border-line bg-white p-3"><div className="flex items-center gap-2"><strong className="text-xs text-ink">{label}</strong><StatusBadge tone={mappingStatusTone(status)} value={mappingStatusLabel(status)} />{locked ? <span className="ml-auto flex items-center gap-1 text-[10px] text-gold-700"><ShieldAlert size={13} />治理态保护</span> : null}</div><label className="mt-3 block text-[10px] font-semibold text-slate-500">系统候选（只读，来源以运行标签为准）</label><textarea className="control mt-1 min-h-24 resize-y bg-pine-50/40 text-xs leading-5" readOnly value={aiDraft} placeholder="尚未生成系统候选" /><button className="button-secondary mt-2 h-8 text-xs" disabled={!aiDraft || locked} onClick={onAdopt} type="button"><Check size={14} />采用系统候选</button><label className="mt-3 block text-[10px] font-semibold text-slate-500">人工最终内容</label><textarea className="control mt-1 min-h-28 resize-y text-xs leading-5" disabled={locked} onChange={(event) => onChange(event.target.value)} value={finalContent} placeholder="输入经人工校核的最终内容" /></div>;
+function MappingEditor({ label, status, aiDraft, finalContent, locked, disabled, onAdopt, onChange }: { label: string; status: string; aiDraft: string; finalContent: string; locked: boolean; disabled: boolean; onAdopt: () => void; onChange: (value: string) => void }) {
+  return <div className="rounded-lg border border-line bg-white p-3"><div className="flex items-center gap-2"><strong className="text-xs text-ink">{label}</strong><StatusBadge tone={mappingStatusTone(status)} value={mappingStatusLabel(status)} />{locked ? <span className="ml-auto flex items-center gap-1 text-xs text-gold-700"><ShieldAlert size={13} />治理态保护</span> : null}</div><label className="mt-3 block text-xs font-semibold text-slate-500">系统候选（只读，来源以运行标签为准）</label><textarea className="control mt-1 min-h-24 resize-y bg-pine-50/40 text-xs leading-5" readOnly value={aiDraft} placeholder="尚未生成系统候选" /><button className="button-secondary mt-2 h-8 text-xs" disabled={!aiDraft || locked || disabled} onClick={onAdopt} type="button"><Check size={14} />采用系统候选</button><label className="mt-3 block text-xs font-semibold text-slate-500">人工最终内容</label><textarea className="control mt-1 min-h-28 resize-y text-xs leading-5" aria-label={label+"人工最终内容"} disabled={locked || disabled} onChange={(event) => onChange(event.target.value)} value={finalContent} placeholder={disabled ? "请先加载或创建场景口径" : "输入经人工校核的最终内容"} /></div>;
 }
 
 function StatusBadge({ tone, value }: { tone: string; value: string }) {

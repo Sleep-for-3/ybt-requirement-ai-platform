@@ -55,6 +55,7 @@ async def run_evaluation(db, run):
     failed_query_count = 0
     total_token_usage = 0
     for case in cases:
+        has_reference = bool(case.expected_knowledge_unit_ids_json)
         started = time.perf_counter()
         try:
             answer = await grounded_answer(
@@ -74,29 +75,40 @@ async def run_evaluation(db, run):
             recall_10 = _recall(retrieved[:10], expected)
             ranks = [index for index, item in enumerate(retrieved, 1) if item in expected]
             reciprocal_rank = 1 / min(ranks) if ranks else 0.0
-            evidence_text = " ".join(
-                [answer["answer"]]
-                + [str(item.get("quoted_content") or "") for item in answer["citations"]]
-            ).lower()
-            source_hit = _expected_hit(evidence_text, case.expected_source_system, ranks)
-            table_hit = _expected_hit(evidence_text, case.expected_table_name, ranks)
-            field_hit = _expected_hit(evidence_text, case.expected_field_name, ranks)
-            keywords = list(case.expected_answer_keywords_json or [])
-            keyword_coverage = (
-                sum(1 for item in keywords if item.lower() in evidence_text) / len(keywords)
-                if keywords else 1.0
+            # Retrieval evidence cannot substitute for an answer. Retain retrieval
+            # scores even when generation fails or needs human confirmation.
+            answer_text = answer["answer"].strip().casefold()
+            answer_status = answer.get("answer_status")
+            supported = bool(
+                answer_status == "grounded" and answer_text
+                and answer["citations"] and not answer["unsupported_claims"]
             )
+            # Asset hits describe retrieval, even if generation was unavailable.
+            evidence = " ".join(str(c.get("quoted_content") or "") for c in answer["citations"]).casefold()
+            source_hit = _expected_hit(evidence, case.expected_source_system, ranks)
+            table_hit = _expected_hit(evidence, case.expected_table_name, ranks)
+            field_hit = _expected_hit(evidence, case.expected_field_name, ranks)
+            keywords = list(case.expected_answer_keywords_json or [])
+            required = [
+                term for rule in case.assertions_json or []
+                if rule.get("assertion_type") == "required_terms"
+                for term in rule["expected"]
+            ]
+            keywords = list(dict.fromkeys([*keywords, *required]))
+            keyword_coverage = (
+                sum(1 for item in keywords if item.casefold() in answer_text) / len(keywords)
+                if keywords else 1.0
+            ) if supported else 0.0
             citation_coverage = (
                 len({item["knowledge_unit_id"] for item in answer["citations"]} & set(expected))
                 / len(expected)
                 if expected else (1.0 if answer["citations"] else 0.0)
             )
-            groundedness = (
-                1.0 if answer["citations"] and not answer["unsupported_claims"] else 0.0
-            )
+            groundedness = float(supported)
+            terms_match = all(term.casefold() in answer_text for term in required)
             answer_correctness = (
                 keyword_coverage * 0.7 + citation_coverage * 0.3
-                if keywords else (groundedness * 0.7 + citation_coverage * 0.3)
+                if supported and terms_match else 0.0
             )
             total_latency_ms = max(0, int((time.perf_counter() - started) * 1000))
             retrieval_latency_ms = retrieval_log.latency_ms if retrieval_log else total_latency_ms
@@ -112,6 +124,7 @@ async def run_evaluation(db, run):
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,
+                execution_metadata_json={"has_retrieval_reference": has_reference},
                 retrieved_unit_ids_json=retrieved,
                 generated_answer=answer["answer"],
                 citations_json=answer["citations"],
@@ -124,6 +137,8 @@ async def run_evaluation(db, run):
                 latency_ms=total_latency_ms,
             ))
             metrics.append({
+                "degraded": answer_status == "degraded",
+                "needs_confirmation": not supported and answer_status != "degraded",
                 "recall_at_5": recall_5,
                 "recall_at_10": recall_10,
                 "reciprocal_rank": reciprocal_rank,
@@ -145,6 +160,7 @@ async def run_evaluation(db, run):
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,
+                execution_metadata_json={"has_retrieval_reference": has_reference},
                 retrieved_unit_ids_json=[],
                 generated_answer=None,
                 citations_json=[],
@@ -164,20 +180,27 @@ async def run_evaluation(db, run):
     run.finished_at = datetime.now(UTC)
     retrieval_latencies = [item["retrieval_latency_ms"] for item in metrics]
     answer_latencies = [item["answer_latency_ms"] for item in metrics]
+    # Keyword-only cases have no labelled retrieval targets. Exclude them
+    # from ranking metrics, while still counting failed labelled queries.
+    reference_count = sum(bool(case.expected_knowledge_unit_ids_json) for case in cases)
     run.summary_metrics_json = {
+        "retrieval_reference_count": reference_count,
         "case_count": len(cases),
         "successful_query_count": len(metrics),
         "failed_query_count": failed_query_count,
-        "recall_at_5": _average(metrics, "recall_at_5"),
-        "recall_at_10": _average(metrics, "recall_at_10"),
-        "mrr": _average(metrics, "reciprocal_rank"),
+        "degraded_count": sum(item["degraded"] for item in metrics),
+        "needs_confirmation_count": sum(item["needs_confirmation"] for item in metrics),
+        "grounded_count": sum(int(item["groundedness"]) for item in metrics),
+        "recall_at_5": sum(item["recall_at_5"] for item in metrics) / reference_count if reference_count else None,
+        "recall_at_10": sum(item["recall_at_10"] for item in metrics) / reference_count if reference_count else None,
+        "mrr": sum(item["reciprocal_rank"] for item in metrics) / reference_count if reference_count else None,
         "source_hit_rate": _average(metrics, "source_hit"),
         "table_hit_rate": _average(metrics, "table_hit"),
         "field_hit_rate": _average(metrics, "field_hit"),
         "citation_coverage": _average(metrics, "citation_coverage"),
-        "groundedness": _average(metrics, "groundedness"),
-        "answer_correctness": _average(metrics, "answer_correctness"),
-        "keyword_coverage": _average(metrics, "keyword_coverage"),
+        "groundedness": sum(item["groundedness"] for item in metrics) / max(1, len(cases)),
+        "answer_correctness": sum(item["answer_correctness"] for item in metrics) / max(1, len(cases)),
+        "keyword_coverage": sum(item["keyword_coverage"] for item in metrics) / max(1, len(cases)),
         "retrieval_latency_p50_ms": _percentile(retrieval_latencies, 0.50),
         "retrieval_latency_p95_ms": _percentile(retrieval_latencies, 0.95),
         "answer_latency_ms": _average(metrics, "answer_latency_ms"),
@@ -205,8 +228,11 @@ def _dataset_version(cases) -> str:
                 "id": case.id,
                 "query": hashlib.sha256(case.query_text.encode("utf-8")).hexdigest(),
                 "expected": sorted(case.expected_knowledge_unit_ids_json or []),
+                "keywords": case.expected_answer_keywords_json,
+                "assertions": case.assertions_json,
+                "source": [case.expected_source_system, case.expected_table_name, case.expected_field_name],
             }
-            for case in cases
+            for case in sorted(cases, key=lambda item: item.id)
         ],
         sort_keys=True,
         separators=(",", ":"),
@@ -231,7 +257,7 @@ def _indexing_throughput(index) -> float:
 
 
 def _recall(retrieved: list[int], expected: list[int]) -> float:
-    return len(set(retrieved) & set(expected)) / len(expected) if expected else 1.0
+    return len(set(retrieved) & set(expected)) / len(expected) if expected else 0.0
 
 
 def _expected_hit(text: str, expected: str | None, ranks: list[int]) -> bool:

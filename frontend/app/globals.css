@@ -211,3 +211,15 @@ textarea {
     transform: none;
   }
 }
+
+:where(a, button, summary, [tabindex]):focus-visible {
+  outline: 3px solid #26aa99;
+  outline-offset: 3px;
+}
+@media (max-width: 639px) {
+  .panel-body, .panel-header { padding: 1rem; }
+  .control { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; }
+}

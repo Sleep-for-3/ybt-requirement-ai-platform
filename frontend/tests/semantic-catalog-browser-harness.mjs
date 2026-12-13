@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chromium } from "playwright";
 import http from "node:http";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +15,6 @@ const STARTUP_TIMEOUT_MS = 60_000;
 const CDP_COMMAND_TIMEOUT_MS = 8_000;
 const CDP_CLEANUP_TIMEOUT_MS = 2_000;
 const PROCESS_EXIT_TIMEOUT_MS = 5_000;
-const PROFILE_CLEANUP_TIMEOUT_MS = 5_000;
 const ACTIVE_RUNTIMES = new Set();
 let signalGuardInstalled = false;
 let signalShutdownPromise = null;
@@ -35,7 +33,7 @@ export async function createSemanticCatalogBrowser(options = {}) {
   const server = await startNextServer(options.serverTimeoutMs || STARTUP_TIMEOUT_MS);
   let browser = null;
   try {
-    browser = await startBrowser(server.port);
+    browser = await startBrowser();
     const cdp = await connectTarget(browser.version.webSocketDebuggerUrl);
     const driver = new SemanticCatalogBrowser({ server, browser, cdp, timeoutMs: options.timeoutMs || DEFAULT_TIMEOUT_MS });
     await driver.initialize();
@@ -438,7 +436,7 @@ async function startNextServer(timeoutMs) {
   child.stderr?.on("data", (chunk) => appendOutput(output, chunk));
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`Next dev server exited with ${child.exitCode}:\n${output.join("")}`);
     }
     try {
@@ -454,45 +452,24 @@ async function startNextServer(timeoutMs) {
 }
 
 async function startBrowser() {
-  const executable = findBrowser();
-  const profile = await mkdtemp(path.join(os.tmpdir(), "semantic-catalog-browser-"));
+  // Let the pinned Playwright driver own Chromium startup, diagnostics and
+  // profile cleanup. Keep the real CDP target used by the existing assertions.
   const port = await freePort();
-  const child = spawn(executable, [
-    "--headless=new",
-    "--disable-gpu",
-    "--disable-extensions",
-    "--disable-background-networking",
-    "--disable-sync",
-    "--disable-default-apps",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--remote-allow-origins=*",
-    "--remote-debugging-address=127.0.0.1",
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${profile}`,
-    "--window-size=1440,1000",
-    "about:blank"
-  ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-  const output = [];
-  child.stdout?.on("data", (chunk) => appendOutput(output, chunk));
-  child.stderr?.on("data", (chunk) => appendOutput(output, chunk));
-  const started = Date.now();
-  while (Date.now() - started < 20_000) {
-    if (child.exitCode !== null) {
-      await removeTempProfile(profile);
-      throw new Error(`Headless browser exited with ${child.exitCode}:\n${output.join("")}`);
-    }
-    try {
-      const version = JSON.parse((await httpRequest(`http://127.0.0.1:${port}/json/version`, 1_000)).body);
-      if (version.webSocketDebuggerUrl) return { child, port, profile, version, output };
-    } catch {
-      // Remote debugging endpoint is not ready yet.
-    }
-    await delay(50);
+  const instance = await chromium.launch({
+    executablePath: findBrowser(),
+    headless: true,
+    timeout: 30_000,
+    args: ["--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`, "--window-size=1440,1000"]
+  });
+  try {
+    const response = await httpRequest(`http://127.0.0.1:${port}/json/version`, 5_000);
+    const version = JSON.parse(response.body);
+    assert.ok(version.webSocketDebuggerUrl, "Chromium did not expose the local CDP endpoint");
+    return { instance, version };
+  } catch (error) {
+    await instance.close();
+    throw error;
   }
-  await terminateProcess(child);
-  await removeTempProfile(profile);
-  throw new Error(`Timed out waiting for installed Edge/Chrome CDP endpoint on ${port}:\n${output.join("")}`);
 }
 
 async function connectTarget(browserWebSocketUrl) {
@@ -598,8 +575,7 @@ async function closeRuntime({ server, browser, cdp }) {
     await attempt(() => cdp.connection.close());
   }
   if (browser) {
-    await attempt(() => terminateProcess(browser.child));
-    await attempt(() => removeTempProfile(browser.profile));
+    await attempt(() => browser.instance.close());
   }
   if (server) await attempt(() => terminateProcess(server.child));
   if (errors.length > 0) throw new AggregateError(errors, "Semantic catalog browser cleanup failed");
@@ -626,6 +602,11 @@ async function shutdownActiveRuntimes(exitCode) {
 }
 
 function findBrowser() {
+  if (process.env.YBT_TEST_BROWSER) {
+    const configured = process.env.YBT_TEST_BROWSER;
+    if (!path.isAbsolute(configured) || !exists(configured)) throw new Error("YBT_TEST_BROWSER must be an installed browser path");
+    return configured;
+  }
   const candidates = [];
   for (const command of process.platform === "win32" ? ["msedge", "chrome", "chromium"] : ["google-chrome", "chromium", "chromium-browser", "microsoft-edge"]) {
     const result = spawnSync(process.platform === "win32" ? "where.exe" : "which", [command], { encoding: "utf8", windowsHide: true });
@@ -678,7 +659,7 @@ function httpRequest(url, timeoutMs) {
 }
 
 async function terminateProcess(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32" && child.pid) {
     spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     if (await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
@@ -687,7 +668,7 @@ async function terminateProcess(child) {
     throw new Error(`Timed out terminating child process ${child.pid}`);
   }
   try { child.kill("SIGTERM"); } catch (error) {
-    if (child.exitCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) return;
     throw error;
   }
   if (await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
@@ -699,7 +680,7 @@ async function terminateProcess(child) {
 }
 
 async function waitForProcessExit(child, timeoutMs) {
-  if (!child || child.exitCode !== null) return true;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return true;
   return new Promise((resolve) => {
     let settled = false;
     const onExit = () => finish(true);
@@ -712,24 +693,8 @@ async function waitForProcessExit(child, timeoutMs) {
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     child.once("exit", onExit);
-    if (child.exitCode !== null) finish(true);
+    if (child.exitCode !== null || child.signalCode !== null) finish(true);
   });
-}
-
-async function removeTempProfile(profile) {
-  if (!profile) return;
-  const deadline = Date.now() + PROFILE_CLEANUP_TIMEOUT_MS;
-  let lastError = null;
-  while (Date.now() < deadline) {
-    try {
-      await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      return;
-    } catch (error) {
-      lastError = error;
-      await delay(Math.min(200, Math.max(25, deadline - Date.now())));
-    }
-  }
-  throw new Error(`Timed out removing browser profile ${profile}`, { cause: lastError });
 }
 
 function appendOutput(output, chunk) {

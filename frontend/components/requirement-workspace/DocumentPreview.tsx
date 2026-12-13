@@ -127,21 +127,22 @@ export function DocumentPreview({
       {!table ? (
         <div className="m-5 empty-state min-h-[620px]"><FileCheck2 className="text-slate-300" size={38} /><p>请先选择一表通目标表</p></div>
       ) : (
-        <div className="bg-[#eef2f5] p-5 2xl:p-7">
-          <article className="mx-auto min-h-[760px] max-w-[1180px] border border-slate-200 bg-white px-7 py-7 shadow-[0_8px_24px_rgba(33,47,61,0.08)] 2xl:px-9">
+        <div className="bg-[#eef2f5] p-2 sm:p-4 2xl:p-6">
+          <article className="mx-auto min-h-[760px] max-w-[1180px] border border-slate-200 bg-white p-3 sm:p-6 shadow-[0_8px_24px_rgba(33,47,61,0.08)] 2xl:px-9">
             <div className="mb-4 h-1 w-12 rounded-full bg-pine" />
             <h1 className="text-xl font-semibold tracking-tight text-ink">{requirementScope?.name || `${table.table_code} ${table.table_name} — 业务口径及技术溯源需求`}</h1>
             <p className="mt-1 text-xs text-slate-500">{projectName} · {scenario?.scenario_name || "未选择业务场景"} · AI 辅助需求工作稿</p>
 
-            <div className="mt-5 grid grid-cols-4 overflow-hidden rounded-lg border border-line bg-slate-50/70 text-[10px] text-slate-500">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 overflow-hidden rounded-lg border border-line bg-slate-50/70 text-[10px] text-slate-500">
               <DocMeta label="项目" value={projectName} />
               <DocMeta label="目标表" value={`${table.table_code} ${table.table_name}`} />
               <DocMeta label="字段范围" value={`${records.length} 个字段`} />
-              <DocMeta label="状态" value="草稿（待审核交付）" last />
+              <DocMeta label="状态" value={statusLabel(contentStatus || "draft")} last />
             </div>
 
             <WorkspaceTabs activeTab={activeTab} onChange={onTabChange} />
-            {selected ? <div className={activeTab === "structured" || activeTab === "document" ? "mt-5" : "hidden"}>{requirementId && requirementScope ? <RequirementContentEditor
+            {activeTab === "structured" && <FieldNavigation records={records} selected={selected} onSelectField={onSelectField} />}
+            {selected ? <div className={activeTab === "structured" ? "mt-5" : "hidden"}>{requirementId && requirementScope ? <RequirementContentEditor
               key={`${requirementId}:${selected.field.id}`} requirementId={requirementId} scopeVersion={requirementScope.version}
               contentVersion={contentVersion||0} record={selected} onSaved={onEditorSaved} onDirty={onEditorDirtyChange}/>:<SelectedFieldEditor
               detailReady={detailReady}
@@ -232,7 +233,6 @@ export function DocumentPreview({
               <span>AI 草稿不等于人工最终监管口径</span>
             </footer>
             </> : null}
-            {activeTab === "structured" ? <StructuredCaliber onSelectField={onSelectField} records={records} selected={selected} /> : null}
             {activeTab === "structured" && selected ? <AiExplanationPanel evidenceCount={evidenceForSelected} martFieldsById={martFieldsById} martTablesById={martTablesById} record={selected} sourceMappings={sourceMappings} /> : null}
             {activeTab === "lineage" ? <RequirementLineagePanel tableId={table.id} fieldId={selectedFieldId} requirementId={requirementId} scenarioId={scenario?.id} onSelectField={onSelectField} contentVersion={contentVersion} /> : null}
             {activeTab === "evidence" ? <EvidencePanel evidenceCountByField={evidenceCountByField} onSelectField={onSelectField} onShowEvidence={onShowEvidence} records={records} selectedFieldId={selectedFieldId} /> : null}
@@ -259,15 +259,24 @@ function WorkspaceTabs({ activeTab, onChange }: { activeTab: WorkspaceTab; onCha
   </div>;
 }
 
-function StructuredCaliber({ records, selected, onSelectField }: {
+function FieldNavigation({ records, selected, onSelectField }: {
   records: FieldWorkspaceRecord[]; selected: FieldWorkspaceRecord | null; onSelectField: (id: number) => void;
 }) {
-  return <div className="mt-5 space-y-4"><div className="rounded-lg border border-pine-100 bg-pine-50/50 px-4 py-3 text-xs text-pine-900">结构化口径是当前事实视图：监管字段、业务定义、技术溯源、双层 Mapping 和治理状态均来自服务器真实记录；文档预览不会反向修改这些事实。</div>
-    <div className="grid gap-3 md:grid-cols-2">{records.map((record) => <button className={`rounded-lg border p-3 text-left ${record.field.id === selected?.field.id ? "border-pine-400 bg-pine-50" : "border-line bg-white"}`} key={record.field.id} onClick={() => onSelectField(record.field.id)} type="button"><strong className="block text-xs text-ink">{record.field.field_name}</strong><span className="mt-1 block font-mono text-[10px] text-slate-400">{record.field.field_code}</span><span className="mt-2 block text-[11px] text-slate-600">业务：{record.business?.final_content || record.business?.ai_generated_content || "待维护"}</span><span className="mt-1 block text-[11px] text-slate-600">血缘：{record.lineage?.source_system_name || "待确认"} · {record.lineage?.lineage_status || "未关联"}</span></button>)}</div>
-    {!selected ? <p className="text-xs text-slate-500">请选择字段查看完整口径。</p> : null}
+  const index = selected ? records.findIndex(row => row.field.id === selected.field.id) : -1;
+  if (!selected || index < 0) return <p className="mt-4 text-sm text-slate-500">请选择字段查看完整口径。</p>;
+  return <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+    <div className="min-w-0">
+      <h3 className="break-words font-semibold">{selected.field.field_name}</h3>
+      <p className="text-xs text-slate-500">{selected.field.field_code} · 第 {index + 1} / {records.length} 个字段</p>
+    </div>
+    <div className="flex gap-2">
+      <button type="button" className="button-secondary h-8 px-2 text-xs" disabled={index === 0}
+        onClick={() => onSelectField(records[index-1].field.id)}>上一字段</button>
+      <button type="button" className="button-secondary h-8 px-2 text-xs" disabled={index === records.length-1}
+        onClick={() => onSelectField(records[index+1].field.id)}>下一字段</button>
+    </div>
   </div>;
 }
-
 
 function EvidencePanel({ records, selectedFieldId, evidenceCountByField, onSelectField, onShowEvidence }: { records: FieldWorkspaceRecord[]; selectedFieldId: number | null; evidenceCountByField: Record<number, number>; onSelectField: (id: number) => void; onShowEvidence: () => void }) {
   return <div className="mt-5 space-y-2"><p className="text-xs text-slate-500">按字段查看证据出处与原文。</p>{records.map((record) => <div className="flex items-center justify-between rounded-lg border border-line bg-white px-3 py-2" key={record.field.id}><span className="text-xs text-ink">{record.field.field_name}</span><button className="button-secondary h-8 text-xs" onClick={() => { onSelectField(record.field.id); onShowEvidence(); }} type="button">查看 {evidenceCountByField[record.field.id] || 0} 条证据</button></div>)}</div>;

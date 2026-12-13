@@ -4,10 +4,11 @@ import { ArrowRight, Clock3, Database, FileCheck2, ShieldAlert } from "lucide-re
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
+import { useNavigationAccess } from "@/components/NavigationAccess";
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiGet } from "@/lib/api";
-import { canViewNavigationAudience, navigationAccessForProject, type NavigationAudience } from "@/lib/navigation-contract.mjs";
+import { canViewNavigationAudience, type NavigationAudience } from "@/lib/navigation-contract.mjs";
 
 type ResourceRow={key:string;title:string;href:string;description:string;count:number;coverage:string;updated_at?:string|null;statuses:{label:string;count:number}[];audience:NavigationAudience|"all";group:"资料治理"|"数据资产"};
 type Summary={resources:ResourceRow[];recent_changes:{kind:string;title:string;updated_at:string;href:string}[];pending_items:{type:string;label:string;count:number;href:string}[]};
@@ -16,14 +17,17 @@ function dateTime(value?:string|null){return value?new Date(value).toLocaleStrin
 
 export default function Page(){
   const {projectId}=useProjectWorkspace();
-  const auth=useQuery({queryKey:["resource-navigation-access",projectId],queryFn:({signal})=>apiGet<{effective_project_permissions?:Record<string,string[]>;capabilities?:{can_view_admin?:boolean;can_view_institution_cockpit?:boolean}}>("/auth/me",{signal})});
   const summary=useQuery({queryKey:["resource-governance",projectId],enabled:Boolean(projectId),queryFn:({signal})=>apiGet<Summary>(`/projects/${projectId}/resources/governance-summary`,{signal})});
-  const access=navigationAccessForProject(auth.data,projectId);
+  const access=useNavigationAccess();
   const visible=(summary.data?.resources||[]).filter(item=>canViewNavigationAudience(item.audience==="all"?undefined:item.audience,access));
   return <main>
     <WorkspaceHeader title="资料与数据" meta="查依据、判权威、看版本，并集中处理资料与数据治理事项。" />
-    <div className="flex gap-3 px-6 pt-4"><Link className="btn-secondary" href="/resources/architecture">数据架构与表归属</Link><Link className="btn-primary" href="/resources/import">统一批量导入</Link></div>
     <div className="mx-auto max-w-6xl space-y-6 p-4 lg:p-6">
+      {access.isTechnical && <nav className="flex flex-wrap gap-2" aria-label="数据工具">
+        <Link className="button-primary" href="/resources/import">统一批量导入</Link>
+        <Link className="button-secondary" href="/resources/architecture">数据架构与表归属</Link>
+        <Link className="button-secondary" href="/resources/reverse-requirements">从跑批生成需求</Link>
+      </nav>}
       <div className="grid overflow-hidden rounded-xl border border-line bg-white md:grid-cols-2 md:divide-x md:divide-line">
         <section className="space-y-4 border-b border-line p-5 md:border-b-0 md:p-6"><h2 className="text-xl font-semibold">问监管与业务知识</h2><p className="text-sm leading-6 text-slate-600">只从当前生效、已审核并对本项目可见的资料中寻找依据。</p><p className="text-sm text-slate-500">例如：客户证件类型的报送范围和监管依据是什么？</p><Link className="button-primary" href="/knowledge/ask?mode=regulatory">进入监管知识问答</Link></section>
         <section className="space-y-4 p-5 md:p-6"><h2 className="text-xl font-semibold">查数据库字段与血缘</h2><p className="text-sm leading-6 text-slate-600">查来源系统、库、Schema、表、字段、关联和加工规则。</p><p className="text-sm text-slate-500">例如：CERT_TYPE 来自哪个系统和表？有哪些码值转换？</p><Link className="button-primary" href="/knowledge/ask?mode=data_field">进入数据字段与血缘问答</Link></section>

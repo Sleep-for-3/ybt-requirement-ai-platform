@@ -65,11 +65,23 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.CreatedAt}}' > "$BAC
 sha256sum "$BACKUP_DIR/db.dump" | tee "$BACKUP_DIR/db.dump.sha256"
 log "备份完成：$BACKUP_DIR（pg_restore 条目 $ENTRIES）"
 
+# git archive replaces the placeholder even on an offline host with no .git.
+REVISION="$(cat release-revision.txt 2>/dev/null || true)"
+if [[ ! "$REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+  REVISION=""
+  if [[ -e .git ]] && command -v git >/dev/null && [[ -z "$(git status --porcelain -- backend frontend)" ]]; then
+    REVISION="$(git rev-parse HEAD)"
+  fi
+fi
+if [[ -z "$REVISION" ]]; then
+  log "未找到可验证的 Git 提交，版本页将显示未知"
+fi
+
 log "2/6 构建后端镜像 ybt-backend:${TAG}"
-docker build -t "ybt-backend:${TAG}" --build-arg "PIP_INDEX_URL=${PIP_INDEX_URL}" ./backend
+docker build --build-arg "YBT_REVISION=$REVISION" -t "ybt-backend:${TAG}" --build-arg "PIP_INDEX_URL=${PIP_INDEX_URL}" ./backend
 
 log "3/6 构建前端镜像 ybt-frontend:${TAG}"
-docker build -t "ybt-frontend:${TAG}" \
+docker build --build-arg "YBT_REVISION=$REVISION" -t "ybt-frontend:${TAG}" \
   --build-arg "NPM_REGISTRY=${NPM_REGISTRY}" \
   --build-arg "NEXT_PUBLIC_API_BASE_URL=${API_BASE_URL}" ./frontend
 

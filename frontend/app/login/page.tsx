@@ -4,6 +4,7 @@ import { BrainCircuit, GitBranch, Landmark, LogIn, PackageCheck, ShieldAlert } f
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
+import { ApiError } from "@/lib/http-response.mjs";
 import { apiPost, saveSession } from "@/lib/api";
 
 const HIGHLIGHTS = [
@@ -28,16 +29,17 @@ export default function LoginPage() {
         password: form.get("password")
       });
       saveSession(session.access_token, session.refresh_token);
-      router.replace("/projects");
-    } catch {
-      setMessage("用户名或密码错误");
+      router.replace("/overview");
+    } catch (error) {
+      setMessage(error instanceof ApiError && error.status === 401
+        ? "用户名或密码错误" : "登录服务暂时不可用，请检查网络或稍后重试");
       setBusy(false);
     }
   }
 
   return (
     <main className="flex min-h-screen bg-mist">
-      <aside className="relative hidden w-[46%] flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0f2620] via-[#113129] to-[#0a1b16] p-10 text-white lg:flex">
+      <aside className="relative hidden w-[46%] flex-col justify-between overflow-hidden bg-gradient-to-br from-[#112432] via-[#123e45] to-[#102332] p-10 text-white lg:flex">
         <div aria-hidden className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-pine-500/20 blur-3xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-pine-400/10 blur-3xl" />
 
@@ -46,7 +48,7 @@ export default function LoginPage() {
             <Landmark size={20} />
           </span>
           <div>
-            <div className="text-sm font-semibold">一表通口径平台</div>
+            <div className="text-sm font-semibold">一表通 · 监管数据智能治理平台</div>
             <div className="text-xs text-emerald-100/60">YBT Requirement AI Platform</div>
           </div>
         </div>
@@ -82,13 +84,13 @@ export default function LoginPage() {
       </aside>
 
       <section className="flex flex-1 items-center justify-center p-6">
-        <form className="w-full max-w-sm" onSubmit={login}>
+        <form className="w-full max-w-md rounded-2xl border border-line bg-white p-6 shadow-card sm:p-10" onSubmit={login}>
           <div className="mb-8 flex items-center gap-3 lg:hidden">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-pine text-white shadow-md">
               <Landmark size={20} />
             </span>
             <div>
-              <div className="text-sm font-semibold text-ink">一表通口径平台</div>
+              <div className="text-sm font-semibold text-ink">一表通 · 监管数据智能治理平台</div>
               <div className="text-xs text-slate-500">YBT Requirement AI Platform</div>
             </div>
           </div>
@@ -112,10 +114,10 @@ export default function LoginPage() {
           </div>
 
           {message ? (
-            <p className="mt-4 rounded-lg border border-coral-200 bg-coral-50 px-3 py-2 text-sm text-coral-700">{message}</p>
+            <p role="alert" className="mt-4 rounded-lg border border-coral-200 bg-coral-50 px-3 py-2 text-sm text-coral-700">{message}</p>
           ) : null}
 
-          <p className="mt-8 text-center text-xs text-slate-400">默认使用 Mock LLM，无需真实模型密钥</p>
+          <p className="mt-8 text-center text-xs text-slate-400">仅限授权用户使用，请勿录入真实银行数据</p>
         </form>
       </section>
     </main>
