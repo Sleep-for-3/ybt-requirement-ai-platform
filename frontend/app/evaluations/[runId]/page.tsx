@@ -57,7 +57,7 @@ type EvaluationResult = {
   keyword_coverage?: number;
   latency_ms?: number;
   // R04: 逐条执行事实（状态与降级原因）。
-  execution_metadata_json?: { retrieval_labelled?: boolean; answer_status?: string | null; degraded_reason?: string | null } | null;
+  execution_metadata_json?: { answer_correctness?: number; retrieval_labelled?: boolean; answer_status?: string | null; degraded_reason?: string | null } | null;
 };
 
 // R04: 结果页必须能区分“正常 / 降级 / 异常 / 待确认”，而不是只显示一个绿色 completed。
@@ -265,7 +265,7 @@ export default function Page() {
             </div>
             {view.noGeneratedSamples ? (
               <p className="text-amber-700" role="status">
-                本次运行没有任何生成回答，回答类指标均不适用（检索质量仍然有效）。
+                本次运行没有正常生成的回答，生成样本均值不适用。降级、待确认和失败案例的回答得分为零。
               </p>
             ) : null}
             {view.metricNotes.length ? (
@@ -283,19 +283,20 @@ export default function Page() {
           {results.length ? (
             <div className="overflow-x-auto">
               <div className="min-w-[900px]">
-                <div className="grid-head grid grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))_120px_88px] gap-3">
+                <div className="grid-head grid grid-cols-[minmax(0,2fr)_repeat(6,minmax(0,1fr))_120px_88px] gap-3">
                   <span>案例</span>
                   <span>召回率（前 K 条）</span>
                   <span>平均倒数排名</span>
                   <span>来源命中</span>
                   <span>引用覆盖</span>
                   <span>回答关键词覆盖</span>
+                  <span>回答得分</span>
                   <span>生成状态</span>
                   <span>耗时</span>
                 </div>
                 {results.map((item, index) => (
                   <div
-                    className="grid-row grid grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))_120px_88px] items-center gap-3"
+                    className="grid-row grid grid-cols-[minmax(0,2fr)_repeat(6,minmax(0,1fr))_120px_88px] items-center gap-3"
                     key={item?.id ?? index}
                   >
                     <div className="min-w-0">
@@ -317,6 +318,9 @@ export default function Page() {
                     <span className="tabular-nums text-slate-600">{formatRatio(item?.citation_coverage)}</span>
                     <span className="tabular-nums text-slate-600">
                       {caseStatusLabel(item) === "正常生成" ? formatRatio(item?.keyword_coverage) : "不适用"}
+                    </span>
+                    <span className="tabular-nums text-slate-600">
+                      {item.execution_metadata_json?.answer_correctness == null ? "—" : formatRatio(item.execution_metadata_json.answer_correctness)}
                     </span>
                     <div className="min-w-0">
                       <span className={evaluationStatusBadgeClass(item?.execution_metadata_json?.answer_status)}>
