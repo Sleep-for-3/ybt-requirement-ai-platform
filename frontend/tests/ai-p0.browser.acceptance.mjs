@@ -23,7 +23,7 @@ const authMe = {
   project_memberships: [{project_id: projectId, project_role: "project_manager", status: "active"}],
   effective_permissions: ["knowledge.manage", "lineage.view", "lineage.review", "technical.edit"],
   effective_project_permissions: {[String(projectId)]: ["knowledge.manage", "lineage.view", "lineage.review", "technical.edit"]},
-  capabilities: {can_view_admin: true, can_view_institution_cockpit: true, can_view_permission_matrix: true, can_manage_users: true, can_view_all_projects: true},
+  capabilities: {can_view_admin: true, can_view_prompt_versions: true, can_view_institution_cockpit: true, can_view_permission_matrix: true, can_manage_users: true, can_view_all_projects: true},
 };
 
 const graph = {

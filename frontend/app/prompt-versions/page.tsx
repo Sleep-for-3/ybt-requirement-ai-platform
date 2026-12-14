@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ScrollText } from "lucide-react";
 import Link from "next/link";
 
+import { useNavigationAccess } from "@/components/AppShell";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiGet } from "@/lib/api";
 
@@ -28,11 +29,24 @@ type PromptVersion = {
 };
 
 export default function Page() {
+  const access = useNavigationAccess();
+  if (!access) return <p role="status" className="p-6">正在核对权限…</p>;
+  if (!access.canViewPromptVersions) return <p className="p-6" role="alert">当前账号无权查看提示词版本，需要平台管理员权限。</p>;
+  return <AdminPage />;
+}
+
+function AdminPage() {
   const [items, setItems] = useState<PromptVersion[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void apiGet<PromptVersion[]>("/prompt-versions").then(setItems).catch(() => setError("无法读取提示词版本记录，请确认当前账号具有平台管理员权限。"));
+    const controller = new AbortController();
+    void apiGet<PromptVersion[]>("/prompt-versions", { signal: controller.signal })
+      .then(setItems)
+      .catch(() => { if (!controller.signal.aborted) setError("版本读取失败，请刷新重试。"); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, []);
 
   return (
@@ -65,7 +79,7 @@ export default function Page() {
             </article>)}
           </section>
         ) : (
-          !error ? <div className="empty-state">
+          !error && !loading ? <div className="empty-state">
             <ScrollText className="text-slate-300" size={28} />
             <p>暂无提示词版本技术记录</p>
           </div> : null

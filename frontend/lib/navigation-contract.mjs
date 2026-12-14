@@ -67,7 +67,9 @@ export function navigationAccessForProject(auth, projectId) {
     : [];
   const permissionSet = new Set(permissions);
   return {
+    canEvaluate: permissionSet.has("knowledge.manage") && permissionSet.has("project.manage"),
     isAdmin: Boolean(auth?.capabilities?.can_view_admin),
+    canViewPromptVersions: Boolean(auth?.capabilities?.can_view_prompt_versions),
     canViewCockpit: Boolean(auth?.capabilities?.can_view_institution_cockpit),
     isTechnical: permissions.some((permission) => TECHNICAL_PERMISSIONS.has(permission)),
     // B16: UAT and audit are business capabilities, not administrator capabilities.
@@ -78,7 +80,9 @@ export function navigationAccessForProject(auth, projectId) {
 
 export function canViewNavigationAudience(audience, access) {
   if (!audience) return true;
+  if (audience === "evaluations") return access.canEvaluate;
   if (audience === "admin") return access.isAdmin;
+  if (audience === "prompt_versions") return access.canViewPromptVersions;
   if (audience === "cockpit") return access.canViewCockpit;
   if (audience === "uat") return access.isAdmin || Boolean(access.canViewUat);
   if (audience === "audit") return access.isAdmin || Boolean(access.canViewAudit);

@@ -61,9 +61,12 @@ def _client(monkeypatch) -> Iterator[tuple[TestClient, sessionmaker, dict[str, o
         admin = User(username="p0_platform_admin", display_name="平台管理员", status="active")
         analyst = User(username="p0_analyst", display_name="甲银行分析员", status="active")
         outsider = User(username="p0_outsider", display_name="乙银行分析员", status="active")
-        db.add_all([admin, analyst, outsider])
+        bank_admin = User(username="bank_admin", display_name="机构管理员", status="active")
+        db.add_all([admin, analyst, outsider, bank_admin])
         db.flush()
         db.add_all([
+            InstitutionMembership(institution_id=bank_a.id, user_id=bank_admin.id,
+                                  role="institution_admin", status="active"),
             InstitutionMembership(
                 institution_id=operator.id,
                 user_id=admin.id,
@@ -178,6 +181,7 @@ def _client(monkeypatch) -> Iterator[tuple[TestClient, sessionmaker, dict[str, o
         db.commit()
         ids = {
             "admin": admin.id,
+            "bank_admin": bank_admin.id,
             "analyst": analyst.id,
             "outsider": outsider.id,
             "project_a": project_a.id,
@@ -215,6 +219,7 @@ def test_ai_routes_require_authentication_and_platform_admin_for_prompts(monkeyp
         assert client.get("/api/prompt-versions").status_code == 403
 
         _as(Principal(int(ids["admin"]), "p0_platform_admin", "平台管理员"))
+        assert client.get("/api/auth/me").json()["capabilities"]["can_view_prompt_versions"] is True
         response = client.get("/api/prompt-versions")
         assert response.status_code == 200
         assert response.json()[0]["prompt_key"] == "lineage_edge_explanation"
@@ -225,6 +230,21 @@ def test_ai_routes_require_authentication_and_platform_admin_for_prompts(monkeyp
             "user_prompt_template": "read_only_not_rendered",
             "note": "当前版本记录仅供技术查看；编辑、测试、发布和回滚尚未开放。",
         }
+
+
+def test_bank_admin_can_evaluate_only_own_projects_and_cannot_read_platform_settings(monkeypatch):
+    with _client(monkeypatch) as (client, _, ids):
+        _as(Principal(ids["bank_admin"], "bank_admin", "机构管理员"))
+        auth = client.get("/api/auth/me").json()
+        assert auth["capabilities"]["can_view_admin"] is True
+        assert auth["capabilities"]["can_view_prompt_versions"] is False
+        assert client.get("/api/prompt-versions").status_code == 403
+        assert client.get("/api/model-profiles").status_code == 200
+        payload = {"case_name": "合成样例", "query_text": "合成测试"}
+        for project, expected in [("project_a", 200), ("project_b", 404)]:
+            path = f"/api/projects/{ids[project]}/evaluations/cases"
+            assert client.post(path, json=payload).status_code == expected
+            assert client.get(path).status_code == expected
 
 
 def test_evaluation_feedback_and_run_access_are_project_isolated(monkeypatch) -> None:

@@ -71,6 +71,7 @@ class PermissionService:
         institution_admin = self._has_any_active_institution_role({"institution_admin", "security_admin"})
         return {
             "can_view_admin": platform_admin or institution_admin,
+            "can_view_prompt_versions": platform_admin,
             "can_manage_institutions": platform_admin,
             "can_manage_users": platform_admin or institution_admin,
             "can_view_permission_matrix": platform_admin,
