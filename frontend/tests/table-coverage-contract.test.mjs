@@ -5,7 +5,7 @@ import test from "node:test";
 
 const cwd = process.cwd();
 const lib = readFileSync(path.join(cwd, "lib", "table-coverage.ts"), "utf8");
-const page = readFileSync(path.join(cwd, "app", "projects", "[projectId]", "readiness", "page.tsx"), "utf8");
+const page = readFileSync(path.join(cwd, "app", "projects", "[projectId]", "readiness", "page.tsx"), "utf8").replaceAll("&quot;", '"');
 
 test("覆盖度必须把需求维与脚本维分开：脚本未解析出写入 != 需求没做", () => {
   assert.match(lib, /脚本存在但未解析出写入/);

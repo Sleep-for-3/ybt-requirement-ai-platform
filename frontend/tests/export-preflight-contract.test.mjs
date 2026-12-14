@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const page = readFileSync("components/requirement-workspace/DocumentPreview.tsx", "utf8");
+const page = readFileSync("components/requirement-workspace/DocumentPreview.tsx", "utf8").replaceAll("&quot;", '"');
 
 test("导出按钮先打开预检，不能直接触发导出", () => {
   // 需求模式下预检要现算"与上次冻结相比"的差异，所以入口是 openPreflight()，
