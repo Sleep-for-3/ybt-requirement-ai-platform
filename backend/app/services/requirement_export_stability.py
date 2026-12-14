@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.models.requirement_render import RequirementRenderArtifact
 from app.services.requirement_delivery import load_frozen_draft
 from app.services.requirement_render_artifact import (
+    LEGACY_RENDERERS,
     RenderArtifactError,
     list_artifacts,
     read_artifact_bytes,
@@ -53,7 +54,7 @@ STATUS_LABELS = {
 }
 
 SURVEY_PREFIX = "survey-requirement-doc-"
-BUILTIN_DOCX = "builtin-docx-v1"
+BUILTIN_DOCX = LEGACY_RENDERERS["docx"]
 BUILTIN_XLSX = "builtin-xlsx-v1"
 
 UNSUPPORTED_REASONS = {
@@ -89,7 +90,7 @@ def replay_kind(artifact: RequirementRenderArtifact) -> tuple[str, str]:
 
     if renderer.startswith(SURVEY_PREFIX):
         return ("survey_xlsx", "") if fmt == "xlsx" else ("", "renderer_unknown")
-    if renderer == BUILTIN_DOCX:
+    if renderer.startswith("builtin-docx-v") and renderer.removeprefix("builtin-docx-v").isdigit():
         return ("builtin_docx", "") if fmt == "docx" else ("", "renderer_unknown")
     if renderer == BUILTIN_XLSX:
         if fmt != "xlsx":
