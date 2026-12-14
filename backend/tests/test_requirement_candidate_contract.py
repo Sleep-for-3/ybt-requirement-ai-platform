@@ -155,6 +155,9 @@ def test_legacy_mapping_without_owner_is_limited_to_single_field_inputs():
     frozen = {"field_ids": [1], "fields": [{"target": {"id": 1}}], "sections": ["business"],
               "mapping_sources": [mapping]}
     assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == [mapping]
+    mapping["target_field_id"] = None
+    assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == []
+    del mapping["target_field_id"]
     frozen["field_ids"].append(2)
     frozen["fields"].append({"target": {"id": 2}})
     assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == []
