@@ -530,7 +530,7 @@ def _prompt_version(item):
             "activation": "latest_enabled_by_prompt_key",
             "system_prompt": "effective",
             "user_prompt_template": "read_only_not_rendered",
-            "note": "当前版本记录仅供技术查看；编辑、测试、发布和回滚尚未开放。",
+            "note": "版本记录只读。保存新草稿后可模拟试跑，发布和回滚均生成新版本。",
         },
     }
 def _document(item):return {key:value for key,value in _row(item).items() if key not in {"storage_path","error_message"}}
