@@ -61,6 +61,14 @@ def test_template_variables_are_preserved_and_instance_table_is_parseable() -> N
     assert any("SCHEMA" in warning for warning in result.warnings)
 
 
+def test_unconfigured_instance_qualifier_drops_the_separator_and_preserves_alias():
+    sql = "select c.ID from #{INSTANCE_GB}.CUSTOMER c"
+    result = preprocess_sql(sql)
+    assert result.parse_sql.strip() == "select c.ID from CUSTOMER c"
+    assert result.original_sql == sql
+    assert any("INSTANCE_GB" in warning for warning in result.warnings)
+
+
 def test_insert_select_produces_table_and_column_lineage() -> None:
     sql = """
     insert into MART.MART_CUSTOMER (CERT_TYPE, CUSTOMER_COUNT)
