@@ -35,7 +35,7 @@ from app.services.llm.prompt_runtime import (
 
 # 真实观测（2026-10-24）：8 字段 + 54 条血缘边的投影后输入为 73 628 字节，
 # 64 000 会让真实需求一律被拦；调到 128 000，仍不允许截断。
-DEFAULT_REQUIREMENT_MAX_INPUT_BYTES = 128_000
+DEFAULT_REQUIREMENT_MAX_INPUT_BYTES = 64_000
 logger = logging.getLogger("app.requirement_generation")
 
 

@@ -48,6 +48,14 @@ def test_model_profile_accepts_requirement_input_budget() -> None:
     ).config_json.requirement_max_input_bytes == 64000
 
 
+def test_model_profile_preserves_explicit_maximum_input_budget() -> None:
+    values = {"profile_name": "large-budget", "provider_type": "mock"}
+    profile = ModelProfileCreate(**values, config_json={"requirement_max_input_bytes": 128000})
+    assert profile.config_json.requirement_max_input_bytes == 128000
+    with pytest.raises(ValidationError):
+        ModelProfileCreate(**values, config_json={"requirement_max_input_bytes": 128001})
+
+
 def test_model_profile_validates_environment_variable_name() -> None:
     with pytest.raises(ValidationError):
         ModelProfileCreate(
