@@ -5,6 +5,7 @@ from fastapi import APIRouter,Depends,File,Form,HTTPException,Response,UploadFil
 from pydantic import BaseModel,Field
 from sqlalchemy import func,select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from app.core.database import get_db
 from app.models import (AIUserFeedback,BackgroundJob,EmbeddingIndexVersion,EmbeddingRecord,KnowledgeDocument,KnowledgeDocumentVersion,KnowledgeUnit,ModelCallLog,Project,PromptTemplateVersion,RagEvaluationCase,RagEvaluationResult,RagEvaluationRun)
 from app.core.settings import get_settings
@@ -371,6 +372,17 @@ def create_case(project_id:int,payload:EvaluationCaseCreate,principal:CurrentPri
 def cases(project_id:int,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     PermissionService(db,principal).require_project_permission(project_id,"project.view")
     return [_row(item) for item in db.scalars(select(RagEvaluationCase).where(RagEvaluationCase.project_id==project_id)).all()]
+
+@router.get("/projects/{project_id}/evaluations/runs")
+def evaluation_history(project_id: int, principal: CurrentPrincipal, db: Session = Depends(get_db)):
+    PermissionService(db, principal).require_project_permission(project_id, "project.view")
+    runs = select(
+        RagEvaluationRun.id, RagEvaluationRun.run_name, RagEvaluationRun.status,
+        RagEvaluationRun.created_at, RagEvaluationRun.created_by,
+    ).where(RagEvaluationRun.project_id == project_id).order_by(RagEvaluationRun.id.desc()).limit(50)
+    return db.execute(runs).mappings().all()
+
+
 @router.post("/projects/{project_id}/evaluations/runs")
 async def create_run(project_id:int,payload:EvaluationRunCreate,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     project=PermissionService(db,principal).require_project_permission(project_id,"knowledge.manage")
@@ -423,7 +435,10 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
     feedback_item=db.get(AIUserFeedback,feedback_id)
     if not feedback_item or feedback_item.project_id!=project_id:
         raise HTTPException(404,"反馈不存在")
-    existing=db.scalar(select(RagEvaluationCase).where(RagEvaluationCase.source_feedback_id==feedback_id))
+    lookup = select(RagEvaluationCase).where(
+        RagEvaluationCase.project_id == project_id, RagEvaluationCase.source_feedback_id == feedback_id,
+    )
+    existing = db.scalar(lookup)
     if existing:
         return _row(existing)
     correct_values=[
@@ -483,7 +498,19 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
         enabled=True,
         created_by=principal.username,
     )
-    db.add(item);db.commit();db.refresh(item);return _row(item)
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(lookup)
+        if existing is None:
+            raise
+        return _row(existing)
+    db.refresh(item)
+    return _row(item)
+
+
 @router.get("/prompt-versions")
 def prompt_versions(principal:CurrentPrincipal,db:Session=Depends(get_db)):
     if not PermissionService(db,principal).is_platform_admin():raise HTTPException(403,"需要平台管理员操作")

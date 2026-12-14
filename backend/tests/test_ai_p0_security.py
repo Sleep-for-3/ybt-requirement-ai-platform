@@ -264,6 +264,9 @@ def test_evaluation_feedback_and_run_access_are_project_isolated(monkeypatch) ->
         assert client.get(f"/api/projects/{project_a}/evaluations/cases").status_code == 200
         assert client.get(f"/api/projects/{project_b}/evaluations/cases").status_code in (403, 404)
 
+        history = client.get(f"/api/projects/{project_a}/evaluations/runs")
+        assert [entry["id"] for entry in history.json()] == [run_id]
+        assert client.get(f"/api/projects/{project_b}/evaluations/runs").status_code == 404
         assert client.get(f"/api/evaluation-runs/{run_id}").status_code == 200
         assert client.get(f"/api/evaluation-runs/{run_id}/results").status_code == 200
 

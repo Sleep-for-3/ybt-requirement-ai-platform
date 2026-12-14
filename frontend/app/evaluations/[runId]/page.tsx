@@ -4,6 +4,7 @@ import { ListChecks } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiGet } from "@/lib/api";
 import { describeUserMessage } from "@/lib/user-message.mjs";
@@ -16,6 +17,7 @@ import {
 
 type EvaluationRun = {
   id?: number;
+  project_id: number;
   run_name?: string | null;
   status?: string | null;
   started_at?: string | null;
@@ -55,7 +57,7 @@ type EvaluationResult = {
   keyword_coverage?: number;
   latency_ms?: number;
   // R04: 逐条执行事实（状态与降级原因）。
-  execution_metadata_json?: { answer_status?: string | null; degraded_reason?: string | null } | null;
+  execution_metadata_json?: { retrieval_labelled?: boolean; answer_status?: string | null; degraded_reason?: string | null } | null;
 };
 
 // R04: 结果页必须能区分“正常 / 降级 / 异常 / 待确认”，而不是只显示一个绿色 completed。
@@ -107,17 +109,39 @@ export default function Page() {
   const [run, setRun] = useState<EvaluationRun | null>(null);
   const [results, setResults] = useState<EvaluationResult[]>([]);
 
+  const { projectId } = useProjectWorkspace();
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState("");
   useEffect(() => {
-    if (id)
-      void Promise.all([
-        apiGet<EvaluationRun>(`/evaluation-runs/${id}`),
-        apiGet<EvaluationResult[]>(`/evaluation-runs/${id}/results`)
-      ]).then(([a, b]) => {
-        setRun(a);
-        setResults(b);
-      });
-  }, [id]);
+    if (!projectId || !id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      setError("");
+      try {
+        const root = `/evaluation-runs/${id}`;
+        const next = await apiGet<EvaluationRun>(root, { signal });
+        if (signal.aborted) return;
+        if (next.project_id !== projectId) {
+          setError("这次评测属于其他项目，请切换项目或返回运行历史。");
+          return;
+        }
+        const rows = await apiGet<EvaluationResult[]>(`${root}/results`, { signal });
+        if (signal.aborted) return;
+        setRun(next);
+        setResults(rows);
+        if (next.status === "pending" || next.status === "running") timer = setTimeout(load, 3000);
+      } catch {
+        if (!signal.aborted) setError("无法读取评测记录，请核对项目权限后重试。");
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [id, projectId, refresh]);
 
+  if (error) return <p role="alert" className="p-6">{error} <button onClick={() => setRefresh(value => value + 1)}>重试</button></p>;
+  if (!run || run.id !== id) return <p role="status" className="p-6">正在读取评测结果…</p>;
   const metrics = run?.summary_metrics_json;
   // R04: 展示口径来自共用 view-model（页面与回归跑的是同一份逻辑）。
   const view = buildEvaluationView(run, results);
@@ -125,7 +149,7 @@ export default function Page() {
 
   return (
     <main>
-      <WorkspaceHeader title="评测结果" meta={String(run?.status || "")} />
+      <WorkspaceHeader actions={<button className="button-secondary" onClick={() => setRefresh(value => value + 1)}>刷新结果</button>} title="评测结果" meta={String(run?.status || "")} />
       <div className="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
         <section className="panel">
           <div className="panel-header flex flex-wrap items-center justify-between gap-3">
@@ -283,8 +307,8 @@ export default function Page() {
                         <p className="mt-0.5 truncate text-xs text-coral-600">{describeUserMessage(item.error_message, "该案例未生成回答，请稍后重试。")}</p>
                       ) : null}
                     </div>
-                    <span className="tabular-nums text-slate-600">{formatRatio(item?.recall_at_k)}</span>
-                    <span className="tabular-nums text-slate-600">{formatScore(item?.reciprocal_rank)}</span>
+                    <span className="tabular-nums text-slate-600">{item.execution_metadata_json?.retrieval_labelled === false ? "—" : formatRatio(item?.recall_at_k)}</span>
+                    <span className="tabular-nums text-slate-600">{item.execution_metadata_json?.retrieval_labelled === false ? "—" : formatScore(item?.reciprocal_rank)}</span>
                     <div>
                       {item?.source_hit
                         ? <span className="badge-success">命中</span>

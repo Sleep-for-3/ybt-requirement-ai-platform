@@ -2,9 +2,11 @@
 
 import { FlaskConical, Play } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
 import { useProjectWorkspace } from "@/components/ProjectContext";
+import { useNavigationAccess } from "@/components/AppShell";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { AsyncActionButton } from "@/components/feedback/AsyncActionButton";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
@@ -20,6 +22,7 @@ type EvaluationCase = {
   expected_table_name?: string | null;
   expected_field_name?: string | null;
   expected_answer_keywords_json?: string[] | null;
+  source_feedback_id?: number | null;
   enabled?: boolean;
 };
 
@@ -34,9 +37,23 @@ type FeedbackItem = {
   output_hash?: string | null;
 };
 
+type RunSummary = { id: number; run_name: string; status: string; created_at: string };
+
 export default function Page() {
+  const access = useNavigationAccess();
+  const { projectId } = useProjectWorkspace();
+  if (!projectId) return <p className="p-6">请选择评测项目。</p>;
+  if (!access) return <p className="p-6" role="status">正在核对权限…</p>;
+  if (!access.canEvaluate) return <p className="p-6" role="alert">当前项目未授予评测管理权限。</p>;
+  return <EvaluationList />;
+}
+
+function EvaluationList() {
   const { projectId } = useProjectWorkspace();
   const router = useRouter();
+  const [history, setHistory] = useState<RunSummary[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const mounted = useRef(false);
   const [cases, setCases] = useState<EvaluationCase[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [retrievalMode, setRetrievalMode] = useState("hybrid");
@@ -46,18 +63,29 @@ export default function Page() {
 
   async function reload() {
     if (!projectId) return;
-    const [nextCases, nextFeedback] = await Promise.all([
-      apiGet<EvaluationCase[]>(`/projects/${projectId}/evaluations/cases`),
-      apiGet<FeedbackItem[]>(`/projects/${projectId}/feedback`),
-    ]);
-    setCases(nextCases);
-    setFeedback(nextFeedback);
+    setLoadError("");
+    try {
+      const root = `/projects/${projectId}`;
+      const [nextCases, nextFeedback, runs] = await Promise.all([
+        apiGet<EvaluationCase[]>(`${root}/evaluations/cases`),
+        apiGet<FeedbackItem[]>(`${root}/feedback`),
+        apiGet<RunSummary[]>(`${root}/evaluations/runs`),
+      ]);
+      setCases(nextCases);
+      setFeedback(nextFeedback);
+      setHistory(runs);
+    } catch (error) {
+      setLoadError(describeError(error, "评测记录读取失败。"));
+    }
   }
 
   useEffect(() => {
+    mounted.current = true;
     void reload();
+    return () => { mounted.current = false; };
   }, [projectId]);
 
+  const converted = new Set(cases.map(item => item.source_feedback_id));
   const enabledCount = cases.filter((item) => item?.enabled).length;
   const typeCount = new Set(cases.map((item) => item?.case_type).filter(Boolean)).size;
 
@@ -67,11 +95,12 @@ export default function Page() {
       run_name: `${retrievalMode}-${Date.now()}`,
       retrieval_config_json: { retrieval_mode: retrievalMode, top_k: 10 }
     }));
-    if (run) router.push(detailHrefWithReturnTo(`/evaluations/${run.id}`, "/evaluations", window.location.search.slice(1)));
+    if (run && mounted.current) router.push(detailHrefWithReturnTo(`/evaluations/${run.id}?projectId=${projectId}`, "/evaluations", window.location.search.slice(1)));
   }
 
   async function convertFeedback(feedbackId: number) {
     if (!projectId) return;
+    if (convertingId !== null) return;
     setConvertingId(feedbackId);
     setMessage("");
     try {
@@ -89,6 +118,7 @@ export default function Page() {
     <main>
       <WorkspaceHeader title="RAG 评测" meta="召回率、平均倒数排名、来源字段命中与依据充分度" />
       <div className="mx-auto max-w-5xl space-y-4 p-4 lg:p-6">
+        {loadError && <div role="alert">{loadError} <button className="button-secondary" onClick={reload}>重试</button></div>}
         {message ? <p className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-slate-600">{message}</p> : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="stat-card">
@@ -111,13 +141,13 @@ export default function Page() {
               <h2 className="text-[15px] font-semibold text-ink">评测案例</h2>
               <span className="badge-neutral">{cases.length} 条</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select className="control min-w-36" onChange={(event) => setRetrievalMode(event.target.value)} value={retrievalMode}>
                 <option value="keyword_only">仅关键词基线</option>
                 <option value="vector_only">仅正式向量</option>
                 <option value="hybrid">正式混合检索</option>
               </select>
-              <AsyncActionButton actionStatus={runAction.status} className="button-primary" loadingText="正在创建评测…" onClick={() => void runAll()}>
+              <AsyncActionButton disabled={!enabledCount || convertingId !== null} actionStatus={runAction.status} className="button-primary" loadingText="正在创建评测…" onClick={() => void runAll()}>
                 <Play size={15} />运行全部已启用案例
               </AsyncActionButton>
             </div>
@@ -187,8 +217,8 @@ export default function Page() {
                     <p className="truncate text-sm font-medium text-ink">{item.target_type || "未标记对象"} #{item.target_id ?? "—"}</p>
                     <p className="mt-0.5 truncate text-xs text-slate-500">{item.comment || "无补充说明"} · {item.execution_kind || "执行类型未标记"} · {item.output_hash ? item.output_hash.slice(0, 10) : "无输出哈希"}</p>
                   </div>
-                  <button className="button-secondary shrink-0" disabled={convertingId === item.id} onClick={() => void convertFeedback(item.id)} type="button">
-                    <FlaskConical size={15} />{convertingId === item.id ? "转换中…" : "转为评测样例"}
+                  <button className="button-secondary shrink-0" disabled={convertingId !== null || converted.has(item.id)} onClick={() => void convertFeedback(item.id)} type="button">
+                    <FlaskConical size={15} />{converted.has(item.id) ? "已转为评测样例" : convertingId === item.id ? "转换中…" : "转为评测样例"}
                   </button>
                 </div>
               ))}
@@ -196,6 +226,19 @@ export default function Page() {
           ) : (
             <div className="panel-body"><p className="text-sm text-slate-500">暂无反馈。业务页面提交反馈后，可在这里转为回归样例。</p></div>
           )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-header flex items-center justify-between">
+            <h2 className="font-semibold">运行历史（最近 50 次）</h2>
+            <button className="button-secondary" onClick={reload}>刷新历史</button>
+          </div>
+          {!history.length && <p className="panel-body text-sm">暂无运行记录</p>}
+          {history.map(run => <Link key={run.id} className="flex flex-wrap justify-between gap-2 border-t border-line p-4 text-sm"
+            href={detailHrefWithReturnTo(`/evaluations/${run.id}?projectId=${projectId}`, "/evaluations", window.location.search.slice(1))}>
+            <span className="break-all text-pine-700 underline">{run.run_name}</span>
+            <span>{new Date(run.created_at).toLocaleString("zh-CN")} · {run.status}</span>
+          </Link>)}
         </section>
 
         <details className="panel">
