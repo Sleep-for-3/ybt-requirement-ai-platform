@@ -33,9 +33,8 @@ from app.services.llm.prompt_runtime import (
 )
 
 
-# 真实观测（2026-10-24）：8 字段 + 54 条血缘边的投影后输入为 73 628 字节，
-# 64 000 会让真实需求一律被拦；调到 128 000，仍不允许截断。
-DEFAULT_REQUIREMENT_MAX_INPUT_BYTES = 64_000
+# 已有模型未记录预算时沿用运行时上限，显式配置优先。
+DEFAULT_REQUIREMENT_MAX_INPUT_BYTES = 128_000
 logger = logging.getLogger("app.requirement_generation")
 
 
@@ -342,7 +341,10 @@ def generate_candidate(db, row, item, project):
                 violations = [f"模型输出不符合 schema：{detail[:120]}"]
                 continue
             raise
-        candidate = _sanitize_candidate(context, candidate)
+        # Give the model one chance to replace an unsupported physical reference.
+        # On the final attempt retain only verified references and record gaps.
+        if attempt == max_attempts:
+            candidate = _sanitize_candidate(context, candidate)
         violations = check_candidate_compliance(context, candidate)
         if not violations:
             execution_metadata["self_correction_attempts"] = attempt
