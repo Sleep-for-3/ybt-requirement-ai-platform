@@ -68,6 +68,12 @@ class QualityExpectationCreate(_StrictModel):
         return self
 
 
+class QualityRuleReuse(_StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    rule_code: str = Field(min_length=1, max_length=120)
+    rule_name: str = Field(min_length=1, max_length=255)
+
+
 class QualityExpectationStatusTransition(_StrictModel):
     status: Literal["confirmed", "rejected", "retired"]
     comment: str | None = Field(default=None, max_length=1000)
