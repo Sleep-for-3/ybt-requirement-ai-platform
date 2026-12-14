@@ -311,6 +311,8 @@ def _with_mapping_source_names(content):
             table_code, table_cn = table_cn, ""
         if not has_cjk(field_cn) and not field_code:
             field_code, field_cn = field_cn, ""
+        if not any((table_code, table_cn, field_code, field_cn)):
+            continue
         lineage = record.setdefault("lineage", {}) or {}
         record["lineage"] = lineage
         if not (lineage.get("source_table_english_name") or "").strip() and table_code:
