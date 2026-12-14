@@ -7,6 +7,7 @@ import { useProjectWorkspace } from "@/components/ProjectContext";
 import { StatefulLink } from "@/components/StatefulLink";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { DeliverablePackage, DeliverableTemplate, TargetTable, apiGet, apiPost } from "@/lib/api";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { describeError } from "@/lib/user-message.mjs";
@@ -23,7 +24,7 @@ export default function Page() {
   const [packageName, setPackageName] = useState("");
   const [message, setMessage] = useState("");
 
-  const [saving, setSaving] = useState(false);
+  const { run: save, isRunning: saving } = useAsyncAction({ onError: error => setMessage(readError(error)) });
   const loadSequence = useRef(0);
   useUnsavedChanges(`deliverables-${projectId}`, Boolean(packageName || tableId || versionId));
 
@@ -48,20 +49,14 @@ export default function Page() {
 
   async function create() {
     if (!projectId || !tableId || !versionId) return;
-    if (saving) return;
-    setSaving(true);
-    try {
+    await save(async () => {
       await apiPost(`/projects/${projectId}/deliverables`, { package_name:packageName || null, target_table_id:Number(tableId), template_version_id:Number(versionId) });
       setPackageName("");
       setTableId("");
       setVersionId("");
       setMessage("正式交付包已创建。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   return (

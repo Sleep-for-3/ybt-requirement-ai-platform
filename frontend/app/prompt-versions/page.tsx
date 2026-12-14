@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { useNavigationAccess } from "@/components/AppShell";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { apiGet, apiPost } from "@/lib/api";
 
@@ -53,7 +54,9 @@ function AdminPage() {
   const [output, setOutput] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const { run, isRunning } = useAsyncAction({ onError: err => setError(err.message) });
+  const busy = loading || isRunning;
   const versions = items.filter(item => !isSnapshot(item) && item.prompt_key === key);
   const active = versions.find(item => item.enabled);
   const current = active?.system_prompt ?? defaults.find(item => item.key === key)?.system_prompt ?? "";
@@ -75,7 +78,7 @@ function AdminPage() {
       setDefaults(templates);
       setKey(rows.find(item => !isSnapshot(item) && item.enabled)?.prompt_key ?? templates[0]?.key ?? "");
     }).catch(() => { if (!signal.aborted) setError("版本读取失败，请刷新重试。"); })
-      .finally(() => { if (!signal.aborted) setBusy(false); });
+      .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, []);
 
@@ -96,11 +99,10 @@ function AdminPage() {
     const label = action === "publish" ? "发布" : "回滚至";
     if ((action === "publish" || action === "rollback") &&
         !window.confirm(`确认${label} ${key} v${selected?.version_no}？将生成新版本并立即生效。`)) return;
-    setBusy(true);
-    setMessage("");
-    setError("");
-    setOutput("");
-    try {
+    await run(async () => {
+      setMessage("");
+      setError("");
+      setOutput("");
       if (action === "simulate") {
         const result = await apiPost<{ output: unknown }>(`/prompt-versions/${selected?.id}/simulate`, { input_text: sample });
         setOutput(JSON.stringify(result.output, null, 2));
@@ -120,11 +122,7 @@ function AdminPage() {
         setError("操作已保存，版本列表读取失败，请刷新页面。");
         setKey("");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "操作失败，请重试。");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   const keys = new Map(defaults.map(item => [item.key, item.label]));

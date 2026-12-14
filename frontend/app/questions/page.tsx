@@ -6,6 +6,7 @@ import { useRef, useEffect, useMemo, useState } from "react";
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PendingQuestion, ProjectMembership, TargetField, TargetTable, apiDownload, apiGet, apiPatch, apiPost } from "@/lib/api";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { describeError } from "@/lib/user-message.mjs";
@@ -65,7 +66,7 @@ export default function Page() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [message, setMessage] = useState("");
 
-  const [saving, setSaving] = useState(false);
+  const { run: save, isRunning: saving } = useAsyncAction({ onError: error => setMessage(readError(error)) });
   const loadSequence = useRef(0);
   useUnsavedChanges(`questions-${projectId}`, Boolean(text || Object.values(answers).some(Boolean)));
 
@@ -125,9 +126,7 @@ export default function Page() {
 
   async function create() {
     if (!projectId || !tableId || !text.trim()) return;
-    if (saving) return;
-    setSaving(true);
-    try {
+    await save(async () => {
       await apiPost(`/projects/${projectId}/questions`, {
         target_table_id: Number(tableId),
         target_field_id: fieldId ? Number(fieldId) : null,
@@ -138,11 +137,7 @@ export default function Page() {
       setText("");
       setMessage("问题已创建。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function answer(id: number) {
@@ -151,45 +146,27 @@ export default function Page() {
       setMessage("请先输入真实回答内容。");
       return;
     }
-    if (saving) return;
-    setSaving(true);
-    try {
+    await save(async () => {
       await apiPost(`/questions/${id}/answer`, { resolution_text: resolution });
       setAnswers(current => ({ ...current, [id]: "" }));
       setMessage("回答已提交，等待接受或驳回。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function decide(id: number, decision: string) {
-    if (saving) return;
-    setSaving(true);
-    try {
+    await save(async () => {
       await apiPost(`/questions/${id}/${decision}`, {});
       setMessage("问题状态已更新。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function assign(id: number, patch: Record<string, unknown>) {
-    if (saving) return;
-    setSaving(true);
-    try {
+    await save(async () => {
       await apiPatch(`/questions/${id}`, patch);
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function exportExcel() {
