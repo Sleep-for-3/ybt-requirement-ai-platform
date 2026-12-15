@@ -99,6 +99,30 @@ def test_explicit_field_survives_keyword_cutoff_with_similar_rules(db_session, m
     assert all("意图匹配（processing）" not in hit["match_reasons"] for hit in others)
 
 
+def test_business_concept_recovers_missing_vector_hit_but_respects_explicit_scope(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    for unit, text in zip(units, ["贷款报送规则", "借据编码按放款流水登记"]):
+        unit.content = unit.normalized_content = text
+        index_knowledge_unit(db_session, unit, replace=True)
+    db_session.commit()
+    query = "贷款借据号的报送规则是什么"
+    embedding = MockEmbeddingService()
+    store = MockVectorStore()
+    store.upsert([build_knowledge_vector_record(units[0], embedding.embed_query(query))])
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_embedding_service", lambda: embedding)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_vector_store", lambda *args: store)
+    retriever = HybridRetriever(db_session)
+    _, hits = retriever.search(project.id, query, top_k=1)
+    assert hits[0]["knowledge_unit_id"] == units[1].id
+    assert hits[0]["rank_sources"] == ["keyword"]
+    assert "业务概念匹配（借据编码）" in hits[0]["match_reasons"]
+    for scoped in ("F090029", "EAST", "8.13表"):
+        _, hits = retriever.search(project.id, scoped + query, top_k=2)
+        assert hits
+        assert not any("业务概念" in reason for hit in hits for reason in hit["match_reasons"])
+
+
 def test_keyword_only_never_calls_embedding(db_session, monkeypatch):
     project, units = _seed(db_session)
     monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)

@@ -7,8 +7,19 @@ verified by the replay script (`stale_index_probe` and per-case ranks).
 """
 
 from app.services.retrieval.query_expansion import (
-    detect_systems, extract_table_codes, matches_table_code, unit_system,
+    business_terms, detect_systems, extract_table_codes, matches_table_code, unit_system,
 )
+
+
+def test_business_terms_respect_comparisons_and_exclusions():
+    assert "累计逾期" in business_terms("历次逾期合计多少天？")
+    assert "交易发生日" in business_terms("昨天消费，消费当天的日期怎么取？")
+    assert "客户编号" in business_terms("不查证件号码，只问客户号")
+    assert "住房按揭" not in business_terms("公积金中心委托银行办理的房贷")
+    assert not business_terms("只查授信额度编号，和合同金额无关")
+    assert not business_terms("收款方和付款方分别是谁？")
+    assert not business_terms("公积金贷款和商业住房贷款的差异")
+    assert not business_terms("交易日期与记账日分别怎么报？")
 
 
 def test_reporting_codes_in_chinese_questions_keep_identifier_boundaries():

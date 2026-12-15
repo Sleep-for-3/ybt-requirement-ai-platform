@@ -15,7 +15,7 @@ from app.services.code_extraction import extract_sql_identifiers
 
 from .keyword_index import (DEFAULT_BM25_B, DEFAULT_BM25_K1, BM25Stats, compute_bm25_stats,
                             load_unit_statistics, score_bm25, tokenize, token_matches)
-from .query_expansion import (INTENT_TYPES, detect_history_intent, detect_intent,
+from .query_expansion import (INTENT_TYPES, business_terms, detect_history_intent, detect_intent,
                               detect_systems, expand_query, extract_field_codes,
                               extract_table_codes, matched_scenarios, matches_table_code, unit_system)
 from .reranker import rerank_items
@@ -117,12 +117,18 @@ class HybridRetriever:
         query_field_codes = extract_field_codes(query) if expansion_enabled else set()
         query_sql_identifiers = _query_sql_identifiers(query, settings)
         query_table_codes = extract_table_codes(query) if expansion_enabled else set()
+        terms = ()
+        if (expansion_enabled and retrieval_mode != "vector_only" and not target
+                and not query_systems and not historical and not history_hint
+                and not query_field_codes and not query_table_codes and not query_sql_identifiers):
+            terms = business_terms(query)
         tokens = tokenize(
             " ".join(
                 filter(
                     None,
                     [
                         " ".join(variants),
+                        " ".join(terms),
                         target.field_code if target else None,
                         target.field_name if target else None,
                         target.field_definition if target else None,
@@ -453,20 +459,29 @@ class HybridRetriever:
             if identifier_matches:
                 per_code = _setting_float(settings, "retrieval_identifier_boost", 0.55)
                 identifier_bonus = min(1.10, per_code * len(identifier_matches))
+            matched_term = next((term for term in terms if term in (unit.content or "")
+                                 or term in (unit.target_field_name or "")), None)
+            if matched_term:
+                reasons.append(f"业务概念匹配（{matched_term}）")
             # "上一版规则是什么" must prefer the superseded version over the
             # current one; without this the current text wins on similarity.
             history_bonus = 0.0
             if history_hint and version.version_no != document.current_version_no:
                 history_bonus = _setting_float(settings, "retrieval_history_boost", 0.25)
                 reasons.append("历史版本匹配")
+            relevance = fused.get(unit_id, 0.0)
+            # RRF 会把仅在关键词侧召回的精确概念排在双路弱匹配之后。
+            if matched_term and fusion_strategy == "rrf" and keyword_weight > 0:
+                relevance = max(relevance, keyword_score)
             ranking_score = (
-                fused.get(unit_id, 0.0)
+                relevance
                 + rule_boost
                 + authority_bonus
                 + system_bonus
                 + field_bonus
                 + table_bonus
                 + identifier_bonus
+                + (intent_boost if matched_term else 0.0)
                 + history_bonus
                 + (intent_boost if intent_hit else 0.0)
             )
