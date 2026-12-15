@@ -1,6 +1,7 @@
 from difflib import SequenceMatcher
 import re
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from app.models import (
     TargetField,
 )
 from app.schemas import CatalogSearchRequest
+from app.services.governance.scenario_review import ensure_scenario_mapping_editable
 from app.services.metadata.catalog_service import search_catalog
 from app.services.retrieval import HybridRetriever
 from app.services.sql_parser import projected_source_columns
@@ -169,16 +171,12 @@ def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int,
     return recommendations
 
 
-def select_recommendation(db: Session, recommendation_id: int) -> tuple[CandidateSourceRecommendation, ScenarioTechnicalLineage]:
-    recommendation = db.get(CandidateSourceRecommendation, recommendation_id)
-    if recommendation is None:
-        raise ValueError("Source recommendation not found")
-    from app.services.ai_skills.candidate_preparation import validate_prepared_catalog
-    validate_prepared_catalog(db, recommendation)
+def _editable_lineage(db: Session, recommendation: CandidateSourceRecommendation) -> ScenarioTechnicalLineage:
     lineage = db.scalar(select(ScenarioTechnicalLineage).where(
+        ScenarioTechnicalLineage.project_id == recommendation.project_id,
         ScenarioTechnicalLineage.target_field_id == recommendation.target_field_id,
         ScenarioTechnicalLineage.scenario_id == recommendation.scenario_id,
-    ))
+    ).with_for_update().execution_options(populate_existing=True))
     if lineage is None:
         lineage = ScenarioTechnicalLineage(
             project_id=recommendation.project_id, target_field_id=recommendation.target_field_id,
@@ -186,6 +184,20 @@ def select_recommendation(db: Session, recommendation_id: int) -> tuple[Candidat
         )
         db.add(lineage)
         db.flush()
+        return lineage
+    if lineage.tech_confirm_status in {"confirmed", "approved", "submitted", "under_review"}:
+        raise HTTPException(status_code=409, detail="技术溯源已确认或正在审核，无法更换来源。")
+    ensure_scenario_mapping_editable(db, "scenario_technical", lineage.id)
+    return lineage
+
+
+def select_recommendation(db: Session, recommendation_id: int) -> tuple[CandidateSourceRecommendation, ScenarioTechnicalLineage]:
+    recommendation = db.get(CandidateSourceRecommendation, recommendation_id)
+    if recommendation is None:
+        raise ValueError("Source recommendation not found")
+    from app.services.ai_skills.candidate_preparation import validate_prepared_catalog
+    validate_prepared_catalog(db, recommendation)
+    lineage = _editable_lineage(db, recommendation)
     if recommendation.catalog_column_id is None:
         _apply_recommendation(lineage, recommendation)
     for item in db.scalars(select(CandidateSourceRecommendation).where(
@@ -237,13 +249,7 @@ def adopt_recommendation(db: Session, recommendation_id: int) -> tuple[Candidate
         if (task is None or task.status not in {"completed", "partially_completed"} or task.finished_at is None
                 or snapshot is None or snapshot.total_count is None):
             raise ValueError("采用目录候选前须完成该候选的安全探查，并取得有效统计记录")
-    lineage = db.scalar(select(ScenarioTechnicalLineage).where(
-        ScenarioTechnicalLineage.target_field_id == recommendation.target_field_id,
-        ScenarioTechnicalLineage.scenario_id == recommendation.scenario_id,
-    ))
-    if lineage is None:
-        lineage = ScenarioTechnicalLineage(project_id=recommendation.project_id, target_field_id=recommendation.target_field_id, scenario_id=recommendation.scenario_id)
-        db.add(lineage)
+    lineage = _editable_lineage(db, recommendation)
     _apply_recommendation(lineage, recommendation)
     db.commit(); db.refresh(recommendation); db.refresh(lineage); return recommendation, lineage
 

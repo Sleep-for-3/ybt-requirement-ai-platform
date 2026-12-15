@@ -1600,6 +1600,18 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly(tmp
         assert selected["lineage"]["source_field_english_name"] == "CARD_PRODUCT_ID"
         assert selected["lineage"]["final_content"] is None
 
+        lineage_id = selected["lineage"]["id"]
+        _post(client, f"/api/mappings/scenario_technical/{lineage_id}/evidence", {
+            "evidence_type": "manual_note", "source_name": "技术确认记录", "evidence_summary": "确认借记卡来源",
+        })
+        path = f"/api/scenario-technical-lineages/{lineage_id}"
+        confirmed = _post(client, f"{path}/confirm", {"confirmed_by": "tester"})
+        assert confirmed["tech_confirm_status"] == "confirmed"
+        for candidate, action in [(unrelated_recommendation, "select"), (top, "adopt")]:
+            conflict = client.post(f"/api/source-recommendations/{candidate['id']}/{action}", json={})
+            assert conflict.status_code == 409
+            assert client.get(path).json() == confirmed
+
 
 @contextmanager
 def _client() -> Iterator[TestClient]:
