@@ -112,6 +112,23 @@ def test_empty_field_evidence_never_invokes_model(db_session, resources, monkeyp
     assert result["answer_status"] == "needs_confirmation" and result["open_questions"]
 
 
+def test_other_field_document_is_not_used_as_evidence(db_session, resources, monkeypatch):
+    unrelated = {"target_field_code": "B720009", "content": "注销日期按台账登记日期取值"}
+    monkeypatch.setattr(fields.HybridRetriever, "search", lambda *a, **k: (SimpleNamespace(id=1), [unrelated]))
+    monkeypatch.setattr(fields, "get_prompt_runtime", lambda *a: pytest.fail("没有匹配证据时不应生成回答"))
+    result = asyncio.run(fields.data_field_answer(db_session, resources.other.id, "供应链融资中b710002的取值口径"))
+    assert result["citations"] == []
+    assert result["answer_status"] == "needs_confirmation"
+
+
+def test_field_comparison_keeps_either_code_and_general_sql():
+    requested = {"B710002", "B710003"}
+    assert fields._matches_requested_fields({"target_field_code": "b710002", "content": "注销日"}, requested)
+    assert fields._matches_requested_fields({"content": "取B710003的最后动账日"}, requested)
+    assert fields._matches_requested_fields({"content": "select CLOSE_DATE from LOAN_BALANCE"}, requested)
+    assert not fields._matches_requested_fields({"content": "B720009关联B7100020"}, requested)
+
+
 def test_actual_retrieval_mode_isolation_and_legacy(db_session, resources):
     from app.api.knowledge_rag import AskRequest, ask
     principal = Principal(None, "synthetic", None, True)
