@@ -22,6 +22,8 @@ type EvaluationCase = {
   expected_table_name?: string | null;
   expected_field_name?: string | null;
   expected_answer_keywords_json?: string[] | null;
+  expected_knowledge_unit_ids_json?: number[];
+  input_context_json?: { rejected_unit_id?: number } | null;
   source_feedback_id?: number | null;
   enabled?: boolean;
 };
@@ -35,6 +37,7 @@ type FeedbackItem = {
   comment?: string | null;
   execution_kind?: string | null;
   output_hash?: string | null;
+  execution_metadata_json?: { feedback_retrieval_log_id?: number } | null;
 };
 
 type RunSummary = { id: number; run_name: string; status: string; created_at: string };
@@ -180,7 +183,8 @@ function EvaluationList() {
                       </div>
                       <p className="truncate text-slate-600">{item?.query_text || "—"}</p>
                       <div className="min-w-0 text-slate-600">
-                        <p className="truncate">{expectation || "—"}</p>
+                        <p className="truncate">{expectation || item.expected_knowledge_unit_ids_json?.map(id => `知识 #${id}`).join("、") ||
+                          (item.input_context_json?.rejected_unit_id ? `排除知识 #${item.input_context_json.rejected_unit_id}` : "—")}</p>
                         {keywordCount ? <p className="mt-0.5 text-xs text-slate-400">关键词 {keywordCount} 个</p> : null}
                       </div>
                       <div>
@@ -215,7 +219,14 @@ function EvaluationList() {
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3" key={item.id}>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-ink">{item.target_type || "未标记对象"} #{item.target_id ?? "—"}</p>
-                    <p className="mt-0.5 truncate text-xs text-slate-500">{item.comment || "无补充说明"} · {item.execution_kind || "执行类型未标记"} · {item.output_hash ? item.output_hash.slice(0, 10) : "无输出哈希"}</p>
+                    {item.execution_metadata_json?.feedback_retrieval_log_id ? (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        检索 #{item.execution_metadata_json.feedback_retrieval_log_id} · {item.rating === "correct" ? "正确 · 期望命中" :
+                          item.rating === "incorrect" ? "错误 · 跟踪误召回" : "部分正确 · 待确认"}
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 truncate text-xs text-slate-500">{item.comment || "无补充说明"} · {item.execution_kind || "执行类型未标记"} · {item.output_hash ? item.output_hash.slice(0, 10) : "无输出哈希"}</p>
+                    )}
                   </div>
                   <button className="button-secondary shrink-0" disabled={convertingId !== null || converted.has(item.id)} onClick={() => void convertFeedback(item.id)} type="button">
                     <FlaskConical size={15} />{converted.has(item.id) ? "已转为评测样例" : convertingId === item.id ? "转换中…" : "转为评测样例"}

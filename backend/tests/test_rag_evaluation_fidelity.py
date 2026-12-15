@@ -650,6 +650,27 @@ def test_r05_运行后修改用例不影响该运行且版本可从快照重算(
         # 而行本身已经变了（证明本用例确实改了库）。
         assert rag_evaluator._dataset_version(rows) != recorded
 
+@pytest.mark.parametrize("rejected, rank", [(7, 1), (8, None)])
+def test_feedback_replays_filtered_search_and_tracks_rejected_hit(env, monkeypatch, rejected, rank):
+    async def answer(db, project_id, query, **kwargs):
+        assert kwargs["knowledge_types"] == ["regulatory_qa"]
+        return _answer_payload(db, query, {**kwargs, "project_id": project_id},
+                               unit_id=7, answer="余额", status="grounded")
+
+    with env() as db:
+        _profiles(db, count=1)
+        project_id, run = _seed_run(db, cases=[])
+        context = {"knowledge_types": ["regulatory_qa"], "rejected_unit_id": rejected}
+        db.add(_case(project_id, 1, expected_knowledge_unit_ids_json=[], input_context_json=context))
+        db.commit()
+        monkeypatch.setattr(rag_evaluator, "grounded_answer", answer)
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        assert metrics["recall_at_5"] is None and metrics["mrr"] is None
+        result = db.scalar(select(RagEvaluationResult))
+        assert result.execution_metadata_json["rejected_unit_id"] == rejected
+        assert result.execution_metadata_json["rejected_unit_rank"] == rank
+
+
 @pytest.mark.parametrize("labelled", [True, False])
 def test_retrieval_averages_require_labels(env, monkeypatch, labelled):
     with env() as db:

@@ -32,6 +32,7 @@ class SnapshotCase:
         "id", "query_text", "enabled", "target_field_id", "scenario_id",
         "expected_knowledge_unit_ids_json", "expected_source_system",
         "expected_table_name", "expected_field_name", "expected_answer_keywords_json",
+        "knowledge_types", "rejected_unit_id",
     )
 
     def __init__(self, data: dict):
@@ -40,6 +41,8 @@ class SnapshotCase:
         self.enabled = bool(data.get("enabled", True))
         self.target_field_id = data.get("target_field_id")
         self.scenario_id = data.get("scenario_id")
+        self.knowledge_types = data.get("knowledge_types") or []
+        self.rejected_unit_id = data.get("rejected_unit_id")
         self.expected_knowledge_unit_ids_json = list(data.get("expected_knowledge_units") or [])
         self.expected_source_system = data.get("expected_source_system")
         self.expected_table_name = data.get("expected_table_name")
@@ -67,6 +70,10 @@ def build_dataset_snapshot(cases) -> dict:
         return getattr(case, attr, default)
 
     ordered = sorted(cases, key=sort_key)
+    def retrieval_context(case):
+        context = read(case, "input_context_json") or {}
+        return {key: context[key] for key in ("knowledge_types", "rejected_unit_id") if context.get(key)}
+
     return {
         "schema": DATASET_VERSION_SCHEMA,
         "cases": [
@@ -76,6 +83,7 @@ def build_dataset_snapshot(cases) -> dict:
                 "enabled": bool(read(case, "enabled", True)),
                 "target_field_id": read(case, "target_field_id"),
                 "scenario_id": read(case, "scenario_id"),
+                **retrieval_context(case),
                 "expected_knowledge_units": sorted(
                     read(case, "expected_knowledge_unit_ids_json", []) or []),
                 "expected_source_system": read(case, "expected_source_system"),
@@ -164,6 +172,7 @@ async def run_evaluation(db, run):
                 # C06: always pass the run's selection explicitly. ``None`` means "no explicit
                 # selection", in which case the resolved profile id is still recorded below.
                 model_profile_id=run.model_profile_id,
+                **({"knowledge_types": case.knowledge_types} if case.knowledge_types else {}),
             )
             retrieval_log = db.get(RetrievalLog, answer["retrieval_log_id"])
             retrieved = list(retrieval_log.result_ids_json or []) if retrieval_log else []
@@ -276,6 +285,11 @@ async def run_evaluation(db, run):
             execution_metadata.update(judge_metadata)
             execution_metadata["answer_correctness"] = answer_correctness
             execution_metadata["retrieval_labelled"] = bool(expected)
+            if case.rejected_unit_id and retrieval_log:
+                execution_metadata["rejected_unit_id"] = case.rejected_unit_id
+                execution_metadata["rejected_unit_rank"] = (
+                    retrieved.index(case.rejected_unit_id) + 1 if case.rejected_unit_id in retrieved else None
+                )
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,

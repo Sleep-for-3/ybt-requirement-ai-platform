@@ -19,6 +19,7 @@ from app.models import (
     PromptTemplateVersion,
     RagEvaluationCase,
     RagEvaluationRun,
+    RetrievalLog,
     User,
 )
 from app.services.auth.dependencies import Principal, get_current_principal
@@ -245,6 +246,39 @@ def test_bank_admin_can_evaluate_only_own_projects_and_cannot_read_platform_sett
             path = f"/api/projects/{ids[project]}/evaluations/cases"
             assert client.post(path, json=payload).status_code == expected
             assert client.get(path).status_code == expected
+
+
+def test_retrieval_feedback_requires_the_original_project_user_and_hit(monkeypatch):
+    with _client(monkeypatch) as (client, factory, ids):
+        project_id = int(ids["project_a"])
+        _as(Principal(int(ids["analyst"]), "p0_analyst", "甲银行分析员"))
+        with factory() as db:
+            logs = [
+                RetrievalLog(project_id=pid, created_by=actor, query_text="借据号取值",
+                             query_type="hybrid", retrieval_strategy="hybrid",
+                             filters_json={"knowledge_types": ["regulatory_qa"]}, result_ids_json=[12])
+                for pid, actor in ((project_id, "p0_analyst"), (project_id, "other"),
+                                   (int(ids["project_b"]), "p0_analyst"))
+            ]
+            db.add_all(logs)
+            db.commit()
+            own, other_user, other_project = [log.id for log in logs]
+        url = f"/api/projects/{project_id}/feedback"
+        payload = dict(feedback_type="retrieval", target_type="knowledge_unit", target_id=12,
+                       rating="correct", retrieval_log_id=own, comment="备注")
+        for log_id in (other_user, other_project):
+            assert client.post(url, json={**payload, "retrieval_log_id": log_id}).status_code == 404
+        assert client.post(url, json={**payload, "target_id": 13}).status_code == 400
+        for rating in ("correct", "incorrect", "partially_correct"):
+            response = client.post(url, json={**payload, "rating": rating})
+            assert response.status_code == 200
+            convert = f"{url}/{response.json()['id']}/evaluation-case"
+            case = client.post(convert).json()
+            assert case["query_text"] == "借据号取值"
+            assert case["input_context_json"]["knowledge_types"] == ["regulatory_qa"]
+            assert case["input_context_json"].get("rejected_unit_id") == (12 if rating == "incorrect" else None)
+            assert case["expected_knowledge_unit_ids_json"] == ([12] if rating == "correct" else [])
+            assert client.post(convert).json()["id"] == case["id"]
 
 
 def test_evaluation_feedback_and_run_access_are_project_isolated(monkeypatch) -> None:

@@ -57,7 +57,7 @@ type EvaluationResult = {
   keyword_coverage?: number;
   latency_ms?: number;
   // R04: 逐条执行事实（状态与降级原因）。
-  execution_metadata_json?: { answer_correctness?: number; retrieval_labelled?: boolean; answer_status?: string | null; degraded_reason?: string | null } | null;
+  execution_metadata_json?: { answer_correctness?: number; retrieval_labelled?: boolean; answer_status?: string | null; degraded_reason?: string | null; rejected_unit_id?: number; rejected_unit_rank?: number | null } | null;
 };
 
 // R04: 结果页必须能区分“正常 / 降级 / 异常 / 待确认”，而不是只显示一个绿色 completed。
@@ -301,6 +301,12 @@ export default function Page() {
                   >
                     <div className="min-w-0">
                       <p className="font-medium text-ink">案例 #{item?.evaluation_case_id ?? "—"}</p>
+                      {item.execution_metadata_json?.rejected_unit_id && (
+                        <p className="mt-1 text-xs">
+                          误召回条目 #{item.execution_metadata_json.rejected_unit_id} · {item.execution_metadata_json.rejected_unit_rank
+                            ? `仍在第 ${item.execution_metadata_json.rejected_unit_rank} 位` : "本次结果中未出现"}
+                        </p>
+                      )}
                       {item?.generated_answer ? (
                         <p className="mt-0.5 truncate text-xs text-slate-500">{item.generated_answer}</p>
                       ) : null}
