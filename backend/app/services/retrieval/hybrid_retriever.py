@@ -337,10 +337,11 @@ class HybridRetriever:
         unit_by_id = {unit.id: unit for unit in candidates}
         ids = set(fused) | set(normalized_keyword) | set(normalized_vector)
         missing_unit_ids = ids - set(unit_by_id)
-        for unit_id in missing_unit_ids:
-            unit = self.db.get(KnowledgeUnit, unit_id)
-            if unit is not None:
-                unit_by_id[unit_id] = unit
+        if missing_unit_ids:
+            missing_units = self.db.scalars(
+                select(KnowledgeUnit).where(KnowledgeUnit.id.in_(missing_unit_ids))
+            )
+            unit_by_id.update((unit.id, unit) for unit in missing_units)
         candidate_units = [unit_by_id[unit_id] for unit_id in ids if unit_id in unit_by_id]
         document_by_id = {
             document.id: document for document in self.db.scalars(

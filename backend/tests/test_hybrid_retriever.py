@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+from sqlalchemy import event
+
 from app.models import KnowledgeDocument, KnowledgeDocumentVersion, KnowledgeUnit, Project
 from app.services.embeddings.mock import MockEmbeddingService
 from app.services.retrieval.hybrid_retriever import HybridRetriever
@@ -180,6 +182,34 @@ def test_vector_only_and_hybrid_merge_each_chunk_once(db_session, monkeypatch):
     assert len({item["knowledge_unit_id"] for item in hybrid_items}) == len(hybrid_items)
     assert hybrid_items[0]["final_score"] == hybrid_items[0]["rerank_score"]
     assert {"keyword", "vector"} <= set(hybrid_items[0]["rank_sources"])
+
+
+def test_vector_results_read_units_once_and_exclude_disabled_hits(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    embedding = MockEmbeddingService()
+    store = MockVectorStore()
+    store.upsert([build_knowledge_vector_record(unit, embedding.embed_query(unit.content)) for unit in units])
+    units[1].enabled = False
+    db_session.commit()
+    project_id, visible_id = project.id, units[0].id
+    db_session.expunge_all()
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_embedding_service", lambda: embedding)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_vector_store", lambda *args: store)
+    reads = []
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        if "FROM knowledge_units " in " ".join(statement.split()):
+            reads.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", count_reads)
+    try:
+        _, hits = HybridRetriever(db_session).search(project_id, "贷款余额计算", retrieval_mode="vector_only")
+    finally:
+        event.remove(engine, "before_cursor_execute", count_reads)
+    assert [hit["knowledge_unit_id"] for hit in hits] == [visible_id]
+    assert len(reads) == 1
 
 
 def test_hybrid_falls_back_to_keywords_before_first_formal_index(db_session, monkeypatch):
