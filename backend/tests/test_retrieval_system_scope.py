@@ -7,7 +7,7 @@ verified by the replay script (`stale_index_probe` and per-case ranks).
 """
 
 from app.services.retrieval.query_expansion import (
-    business_terms, detect_systems, extract_table_codes, matches_table_code, unit_system,
+    business_terms, detect_systems, extract_table_codes, matches_table_code, matching_business_term, unit_system,
 )
 
 
@@ -20,6 +20,11 @@ def test_business_terms_respect_comparisons_and_exclusions():
     assert not business_terms("收款方和付款方分别是谁？")
     assert not business_terms("公积金贷款和商业住房贷款的差异")
     assert not business_terms("交易日期与记账日分别怎么报？")
+    assert not business_terms("原币金额和折人民币金额分别怎么取？")
+    assert "原币金额" in business_terms("未折算前的外币金额")
+    terms = business_terms("商业房贷怎么报？")
+    assert matching_business_term(terms, "公积金住房贷款", "") is None
+    assert matching_business_term(terms, "商业住房贷款", "") == "住房贷款"
 
 
 def test_reporting_codes_in_chinese_questions_keep_identifier_boundaries():

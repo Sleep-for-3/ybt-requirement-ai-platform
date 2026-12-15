@@ -17,7 +17,8 @@ from .keyword_index import (DEFAULT_BM25_B, DEFAULT_BM25_K1, BM25Stats, compute_
                             load_unit_statistics, score_bm25, tokenize, token_matches)
 from .query_expansion import (INTENT_TYPES, business_terms, detect_history_intent, detect_intent,
                               detect_systems, expand_query, extract_field_codes,
-                              extract_table_codes, matched_scenarios, matches_table_code, unit_system)
+                              extract_table_codes, matched_scenarios, matches_table_code,
+                              matching_business_term, unit_system)
 from .reranker import rerank_items
 from app.services.knowledge_evidence import unit_locator
 from app.services.knowledge_eligibility import governed_unit_predicates, governed_document_visible
@@ -119,7 +120,7 @@ class HybridRetriever:
         query_table_codes = extract_table_codes(query) if expansion_enabled else set()
         terms = ()
         if (expansion_enabled and retrieval_mode != "vector_only" and not target
-                and not query_systems and not historical and not history_hint
+                and not query_systems and not historical
                 and not query_field_codes and not query_table_codes and not query_sql_identifiers):
             terms = business_terms(query)
         tokens = tokenize(
@@ -459,8 +460,7 @@ class HybridRetriever:
             if identifier_matches:
                 per_code = _setting_float(settings, "retrieval_identifier_boost", 0.55)
                 identifier_bonus = min(1.10, per_code * len(identifier_matches))
-            matched_term = next((term for term in terms if term in (unit.content or "")
-                                 or term in (unit.target_field_name or "")), None)
+            matched_term = matching_business_term(terms, unit.content, unit.target_field_name)
             if matched_term:
                 reasons.append(f"业务概念匹配（{matched_term}）")
             # "上一版规则是什么" must prefer the superseded version over the

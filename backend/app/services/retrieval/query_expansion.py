@@ -128,6 +128,8 @@ _BUSINESS_TERMS = (
      ("付款人", "付款方", "转出账户", "扣款账号")),
     (r"转出金额|(?:转出|汇出|扣款).{0,6}多少钱", ("转出金额", "汇出金额", "扣款金额")),
     (r"转入金额|(?:转入|汇入|到账).{0,6}多少钱", ("转入金额", "汇入金额", "到账金额")),
+    (r"原币金额|(?:未折算|折算前).{0,6}(?:外币|金额)", ("原币金额", "原币种金额")),
+    (r"折人民币金额|折算成人民币", ("折人民币金额", "折合人民币金额")),
 )
 
 
@@ -138,6 +140,15 @@ def business_terms(query: str) -> tuple[str, ...]:
     matches = [terms for pattern, terms in _BUSINESS_TERMS
                if any(re.search(pattern, clause) for clause in positive)]
     return matches[0] if len(matches) == 1 else ()
+
+
+def matching_business_term(terms: tuple[str, ...], content: str, field_name: str) -> str | None:
+    if not terms:
+        return None
+    text = f"{field_name or ''} {content or ''}"
+    if "住房贷款" in terms:
+        text = text.replace("公积金住房贷款", "")
+    return next((term for term in terms if term in text), None)
 
 
 def detect_systems(query: str) -> set[str]:
