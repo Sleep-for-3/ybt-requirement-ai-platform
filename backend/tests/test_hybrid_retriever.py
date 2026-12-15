@@ -66,6 +66,39 @@ def _settings():
     )
 
 
+def test_explicit_field_survives_keyword_cutoff_with_similar_rules(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    settings = _settings()
+    settings.keyword_top_k = 20
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", lambda: settings)
+    expected = units[1]
+    expected.target_field_code = "F090029"
+    index_knowledge_unit(db_session, expected, replace=True)
+    for index in range(21):
+        content = f"F{120000 + index} 贷款余额加工逻辑 处理逻辑类型 脚本规则 数据项 字段口径"
+        unit = KnowledgeUnit(
+            project_id=project.id, document_id=expected.document_id,
+            document_version_id=expected.document_version_id, knowledge_type="technical_research",
+            knowledge_scope="project", unit_type="paragraph", content=content,
+            normalized_content=content, source_file_name="synthetic.md",
+            confidentiality_level="internal", enabled=True, content_hash=f"{index + 3:064d}",
+        )
+        db_session.add(unit)
+        db_session.flush()
+        index_knowledge_unit(db_session, unit)
+    db_session.commit()
+    retriever = HybridRetriever(db_session)
+    query = "F090029贷款余额加工逻辑"
+    _, hits = retriever.search(project.id, query, top_k=1, retrieval_mode="keyword_only")
+    assert hits[0]["knowledge_unit_id"] == expected.id
+    assert "字段代码精确命中" in hits[0]["match_reasons"]
+    assert not any("正文精确命中" in reason for reason in hits[0]["match_reasons"])
+    _, others = retriever.search(project.id, query, top_k=2, retrieval_mode="keyword_only",
+                                 knowledge_types=["technical_research"])
+    assert len(others) == 2
+    assert all("意图匹配（processing）" not in hit["match_reasons"] for hit in others)
+
+
 def test_keyword_only_never_calls_embedding(db_session, monkeypatch):
     project, units = _seed(db_session)
     monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)

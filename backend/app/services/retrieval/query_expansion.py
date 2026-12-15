@@ -47,7 +47,7 @@ _STOP_PREFIXES = ("请问", "请说明", "帮我看看", "这个字段", "该字
 SYSTEM_ALIASES: dict[str, tuple[str, ...]] = {
     "east": ("EAST", "east"),
     "1104": ("1104", "1104报表"),
-    "ybt": ("一表通", "一表通制度"),
+    "ybt": ("一表通", "一表通制度", "YBT"),
 }
 
 #: Sheet names of the conversion Q&A workbook, used to label a unit's system.
@@ -60,7 +60,7 @@ _SHEET_SYSTEMS: tuple[tuple[str, str], ...] = (
 #: 1104 table codes are ``G`` + four digits (G0901/G0902…); the 一表通 table
 #: codes are longer (G110001), so a bare four-digit ``G`` code names 1104 even
 #: when the question only says "G0902 和一表通的差异".
-_1104_TABLE_RE = re.compile(r"\bG\d{4}\b")
+_1104_TABLE_RE = re.compile(r"(?<![A-Za-z0-9_])G\d{4}(?![A-Za-z0-9_])", re.I)
 
 #: Data-item codes carry the reporting field identity (F250007, E010008,
 #: G110001). The retriever can use them as structured signals instead of relying
@@ -87,11 +87,23 @@ def extract_field_codes(query: str) -> set[str]:
 # 表号：一表通用 "8.13"，1104/EAST 用 "G01"/"S72"/"G0107"。数字部分宽松匹配，
 # 只在单元原文里出现 "表号（主）：<code>" 时才真正加分，所以 "V2.0.0" 之类
 # 不会被误当成表号。
-_TABLE_CODE_RE = re.compile(r"\b(\d{1,2}\.\d{1,2}|[A-Z]\d{2,3}[A-Z]?)\b", re.IGNORECASE)
+_TABLE_CODE = r"(?:\d{1,2}\.\d{1,2}|G\d{4}|[A-Z]\d{2,3}[A-Z]?)"
+_TABLE_CODE_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])(?<!\d\.){_TABLE_CODE}(?![A-Za-z0-9_]|\.\d|[%％])", re.I
+)
+_LABELLED_TABLE_RE = re.compile(
+    rf"表号\s*[（(][主副][）)]\s*[:：]\s*({_TABLE_CODE})(?![A-Za-z0-9_]|\.\d)", re.I
+)
 
 
 def extract_table_codes(query: str) -> set[str]:
     return {match.upper() for match in _TABLE_CODE_RE.findall(query or "")}
+
+
+def matches_table_code(content: str, target_table_code: str | None, codes: set[str]) -> bool:
+    if (target_table_code or "").strip().upper() in codes:
+        return True
+    return any(code.upper() in codes for code in _LABELLED_TABLE_RE.findall(content or ""))
 
 
 def detect_systems(query: str) -> set[str]:
@@ -103,10 +115,16 @@ def detect_systems(query: str) -> set[str]:
     """
 
     text = query or ""
-    found: set[str] = set()
+    found = set()
     for system, aliases in SYSTEM_ALIASES.items():
-        if any(alias in text for alias in aliases):
-            found.add(system)
+        for alias in aliases:
+            if alias.isascii():
+                matched = re.search(rf"(?<![A-Za-z0-9]){alias}(?![A-Za-z0-9])", text, re.I)
+            else:
+                matched = alias in text
+            if matched:
+                found.add(system)
+                break
     if _1104_TABLE_RE.search(text):
         found.add("1104")
     return found

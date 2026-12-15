@@ -115,6 +115,32 @@ def test_rank_scores_is_one_based_and_tie_breaks_on_unit_id():
     assert ranks == {9: 1, 3: 2, 7: 3}
 
 
+def test_rrf_equal_text_on_different_sheets_respects_requested_system(db_session, monkeypatch):
+    project, units = _seed(db_session, ["委托贷款担保方式转换"] * 3)
+    for unit, sheet in zip(units, ["一表通制度问答", "转EAST问答", "转1104问答"]):
+        unit.source_sheet_name = sheet
+    db_session.commit()
+    monkeypatch.setattr(hybrid_retriever, "get_settings", _settings)
+    for system, unit in zip(["YBT", "East", "1104"], units):
+        _, hits = HybridRetriever(db_session).search(
+            project.id, f"{system}委托贷款担保方式转换", top_k=3, retrieval_mode="keyword_only"
+        )
+        assert hits[0]["knowledge_unit_id"] == unit.id
+        assert hits[1]["final_score"] == hits[2]["final_score"]
+
+
+def test_strong_keyword_only_evidence_keeps_a_slot_without_promoting_weak_matches():
+    items = [
+        {"raw_keyword_score": score, "rank_sources": ["vector", "keyword"]}
+        for score in [2.0, 1.5, 1.0]
+    ]
+    match = {"raw_keyword_score": 6.0, "rank_sources": ["keyword"]}
+    ordered = hybrid_retriever._reserve_keyword_hit(items + [match])
+    assert ordered == [*items[:2], match, items[2]]
+    match["raw_keyword_score"] = 2.1
+    assert hybrid_retriever._reserve_keyword_hit(items + [match]) == items + [match]
+
+
 def test_normalize_scores_maps_the_best_and_worst_into_the_unit_interval():
     assert _normalize_scores({}) == {}
     assert _normalize_scores({1: 4.0, 2: 4.0}) == {1: 1.0, 2: 1.0}

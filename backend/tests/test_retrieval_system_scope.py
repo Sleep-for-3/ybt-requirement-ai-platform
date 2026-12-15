@@ -6,7 +6,24 @@ row first. These tests pin detection and unit labelling; the ranking effect is
 verified by the replay script (`stale_index_probe` and per-case ranks).
 """
 
-from app.services.retrieval.query_expansion import detect_systems, unit_system
+from app.services.retrieval.query_expansion import (
+    detect_systems, extract_table_codes, matches_table_code, unit_system,
+)
+
+
+def test_reporting_codes_in_chinese_questions_keep_identifier_boundaries():
+    assert detect_systems("请比较g0902表和YBT的East转换") == {"1104", "ybt", "east"}
+    assert detect_systems("FORECAST NORTHEAST 110400 G110001") == set()
+    assert extract_table_codes("查G01表、g0902表和8.13的口径") == {"G01", "G0902", "8.13"}
+    assert extract_table_codes("V2.0.0、A_G01、G01070、3.25%") == set()
+
+
+def test_main_and_secondary_table_codes_require_an_exact_match():
+    assert matches_table_code("表号（主）：G01", None, {"G01"})
+    assert matches_table_code("表号(副): 8.13", None, {"8.13"})
+    assert matches_table_code("贷款余额", "g0902", {"G0902"})
+    assert not matches_table_code("表号（主）：G0107；表号（副）：8.13", None, {"G01", "8.1"})
+    assert not matches_table_code("报送比例为8.13%", None, {"8.13"})
 
 
 def test_detect_systems_recognises_single_system_questions():

@@ -2,7 +2,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from app.core.settings import get_settings
 from app.models import (KnowledgeDocument, KnowledgeDocumentVersion, KnowledgeKeywordIndex,
@@ -17,7 +17,7 @@ from .keyword_index import (DEFAULT_BM25_B, DEFAULT_BM25_K1, BM25Stats, compute_
                             load_unit_statistics, score_bm25, tokenize, token_matches)
 from .query_expansion import (INTENT_TYPES, detect_history_intent, detect_intent,
                               detect_systems, expand_query, extract_field_codes,
-                              extract_table_codes, matched_scenarios, unit_system)
+                              extract_table_codes, matched_scenarios, matches_table_code, unit_system)
 from .reranker import rerank_items
 from app.services.knowledge_evidence import unit_locator
 from app.services.knowledge_eligibility import governed_unit_predicates, governed_document_visible
@@ -135,6 +135,14 @@ class HybridRetriever:
         keyword: dict[int, float] = {}
         candidates: list[KnowledgeUnit] = []
         if retrieval_mode in {"keyword_only", "hybrid"} and tokens:
+            # 按完整代码优先进入 BM25 候选池，避免通用口径词在截断前挤掉精确命中。
+            # 小数表号在旧索引中拆成两个数字，只在读取原文后判定。
+            exact_codes = {code.lower() for code in query_field_codes | query_table_codes
+                           if "." not in code}
+            order = []
+            if exact_codes:
+                code_hit = KnowledgeKeywordIndex.token.in_(sorted(exact_codes))
+                order.append(func.sum(case((code_hit, 1), else_=0)).desc())
             ranked = (
                 select(
                     KnowledgeKeywordIndex.knowledge_unit_id,
@@ -143,7 +151,7 @@ class HybridRetriever:
                 .join(KnowledgeUnit, KnowledgeUnit.id == KnowledgeKeywordIndex.knowledge_unit_id)
                 .where(*predicates, KnowledgeKeywordIndex.token.in_(tokens))
                 .group_by(KnowledgeKeywordIndex.knowledge_unit_id)
-                .order_by(func.sum(KnowledgeKeywordIndex.weight).desc(), KnowledgeKeywordIndex.knowledge_unit_id.asc())
+                .order_by(*order, func.sum(KnowledgeKeywordIndex.weight).desc(), KnowledgeKeywordIndex.knowledge_unit_id.asc())
                 .limit(max(top_k * 20, settings.keyword_top_k))
             )
             candidate_ids = [row[0] for row in self.db.execute(ranked).all()]
@@ -387,8 +395,17 @@ class HybridRetriever:
             scenario_hit = bool(scenario_ids) and unit.scenario_id in scenario_ids
             if scenario_hit:
                 reasons.append("场景名匹配")
+            field_code = (unit.target_field_code or "").strip().upper()
+            identifier_matches = _content_identifier_matches(
+                unit.content, query_field_codes | query_sql_identifiers)
+            # 其他字段的同类加工规则不能凭“处理逻辑”获得意图加分。
+            field_conflict = bool(
+                query_field_codes and field_code not in query_field_codes
+                and identifier_matches.isdisjoint(query_field_codes)
+                and (field_code or extract_field_codes(unit.content))
+            )
             intent_hit = False
-            if intent:
+            if intent and not field_conflict:
                 preferred_type, marker = INTENT_TYPES[intent]
                 if unit.knowledge_type == preferred_type and (
                     marker is None or marker in (unit.content or "")
@@ -413,35 +430,29 @@ class HybridRetriever:
                     system_bonus = system_boost
                     reasons.append(f"报送体系匹配（{unit_system_name}）")
             field_bonus = 0.0
-            if query_field_codes and unit.target_field_code:
-                if str(unit.target_field_code).upper() in query_field_codes:
-                    field_bonus = field_boost
-                    reasons.append("字段代码精确命中")
+            if field_code in query_field_codes:
+                field_bonus = field_boost
+                reasons.append("字段代码精确命中")
             # 多证据题常问 "8.13 的单户授信总额和表外用信余额分别怎么填"：表号写进了
             # 问题，但两张表的单元在语义上并不一定排前面。只有原文确实以该表号
             # 作为主表/副表时才加分，避免把 "V2.0.0" 之类的数字误当表号。
             table_bonus = 0.0
-            if query_table_codes and not field_bonus:
-                unit_content = unit.content or ""
-                for table_code in query_table_codes:
-                    if (f"表号（主）：{table_code}" in unit_content
-                            or f"表号（副）：{table_code}" in unit_content):
-                        table_bonus = field_boost
-                        reasons.append("表号精确命中")
-                        break
+            if query_table_codes and matches_table_code(unit.content, unit.target_table_code, query_table_codes):
+                table_bonus = field_boost
+                reasons.append("表号精确命中")
             # Explicit field/SQL identifiers are a high-signal request for
             # evidence containing those exact identifiers. The bounded bonus
             # improves relevance without changing authority or abstention.
-            identifier_matches = _content_identifier_matches(
-                unit.content, query_field_codes | query_sql_identifiers)
             identifier_bonus = 0.0
+            if identifier_matches & query_field_codes:
+                reasons.append(f"字段码正文精确命中（{len(identifier_matches & query_field_codes)}）")
+            if identifier_matches & query_sql_identifiers:
+                reasons.append(f"SQL标识符正文精确命中（{len(identifier_matches & query_sql_identifiers)}）")
+            if field_code in query_field_codes:
+                identifier_matches.add(field_code)
             if identifier_matches:
                 per_code = _setting_float(settings, "retrieval_identifier_boost", 0.55)
                 identifier_bonus = min(1.10, per_code * len(identifier_matches))
-                if identifier_matches & query_field_codes:
-                    reasons.append(f"字段码正文精确命中（{len(identifier_matches & query_field_codes)}）")
-                if identifier_matches & query_sql_identifiers:
-                    reasons.append(f"SQL标识符正文精确命中（{len(identifier_matches & query_sql_identifiers)}）")
             # "上一版规则是什么" must prefer the superseded version over the
             # current one; without this the current text wins on similarity.
             history_bonus = 0.0
@@ -522,6 +533,12 @@ class HybridRetriever:
             seen_positions.add(position)
             deduped.append(item)
         ordered = deduped
+        # 混合检索中，多个弱命中可能靠双路排名挤掉唯一的强词法证据。
+        # 保留前三中的一个位置，单体系、历史及严格权威次序仍由原策略决定。
+        if (fusion_strategy == "rrf" and keyword and vector and authority_mode == "boost"
+                and top_k >= 3 and not query_systems and not history_hint
+                and not query_field_codes and not query_table_codes):
+            ordered = _reserve_keyword_hit(ordered)
         budgeted_context = getattr(settings, "rag_token_context_enabled", False)
         # "上一版规则是什么" asks for the superseded version; the current text is
         # usually the stronger similarity match, so history questions put old
@@ -645,6 +662,19 @@ def _order_items(
         ),
         reverse=True,
     )
+
+
+def _reserve_keyword_hit(items: list[dict]) -> list[dict]:
+    hits = [item for item in items if item["raw_keyword_score"] is not None]
+    if len(hits) < 2:
+        return items
+    best = max(hits, key=lambda item: item["raw_keyword_score"])
+    if best in items[:3] or "vector" in best["rank_sources"]:
+        return items
+    runner_up = max(item["raw_keyword_score"] for item in hits if item is not best)
+    if best["raw_keyword_score"] <= 2 * runner_up:
+        return items
+    return items[:2] + [best] + [item for item in items[2:] if item is not best]
 
 
 def _sheet_diversity_order(items: list[dict], top_k: int, context_size: int = 12) -> list[dict]:
@@ -838,6 +868,8 @@ def _rank_scores(scores: dict[int, float]) -> dict[int, int]:
     """1-based ranks, best score first; ties break on unit id for determinism."""
     ordered = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
     return {unit_id: rank for rank, (unit_id, _value) in enumerate(ordered, start=1)}
+
+
 def _fuse_scores(
     keyword: dict[int, float],
     vector: dict[int, float],
@@ -861,7 +893,14 @@ def _fuse_scores(
         raw = keyword if source == "keyword" else vector
         source_weight = keyword_weight if source == "keyword" else vector_weight
         if fusion_strategy == "rrf":
-            for unit_id, rank in _rank_scores(raw).items():
+            # 同分材料共享这一组的平均名次，避免导入顺序变成相关性信号。
+            ranks = _rank_scores(raw)
+            groups: dict[float, list[int]] = {}
+            for unit_id, rank in ranks.items():
+                groups.setdefault(raw[unit_id], []).append(rank)
+            for unit_id, score in raw.items():
+                positions = groups[score]
+                rank = (positions[0] + positions[-1]) / 2
                 fused[unit_id] = fused.get(unit_id, 0.0) + source_weight / (rrf_k + rank)
         else:
             for unit_id, value in _normalize_scores(raw).items():
