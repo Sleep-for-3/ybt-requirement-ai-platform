@@ -337,7 +337,12 @@ class HybridRetriever:
         unit_by_id = {unit.id: unit for unit in candidates}
         ids = set(fused) | set(normalized_keyword) | set(normalized_vector)
         missing_unit_ids = ids - set(unit_by_id)
-        if missing_unit_ids:
+        if len(missing_unit_ids) == 1:
+            # 单个候选可直接复用当前会话的身份映射。
+            unit = self.db.get(KnowledgeUnit, next(iter(missing_unit_ids)))
+            if unit is not None:
+                unit_by_id[unit.id] = unit
+        elif missing_unit_ids:
             missing_units = self.db.scalars(
                 select(KnowledgeUnit).where(KnowledgeUnit.id.in_(missing_unit_ids))
             )
