@@ -57,7 +57,13 @@ def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int,
         ScenarioTechnicalLineage.project_id == target.project_id,
         ScenarioTechnicalLineage.target_field_id == target.id,
     )).all())
-    sql_context = _sql_context(db, target.project_id)
+    catalog_items = search_catalog(db, target.project_id, CatalogSearchRequest(
+        query=" ".join(filter(None, [target.field_code, target.field_name, target.field_definition, target.regulatory_description])),
+        target_field_id=target.id, scenario_id=scenario.id, top_k=min(max(top_k * 5, 50), 100),
+    ))
+    table_names = {table.physical_table_name or table.table_code for _, table, _, _ in candidates}
+    table_names.update(item["table_name"] for item in catalog_items)
+    sql_context = _sql_context(db, target.project_id, table_names)
     rag_log,rag_items=HybridRetriever(db).search(target.project_id," ".join(filter(None,[target.field_code,target.field_name,target.field_definition,scenario.scenario_name])),target.id,scenario.id,None,30)
     evidence_rows = db.scalars(select(MappingEvidenceReference).where(
         MappingEvidenceReference.project_id == target.project_id,
@@ -128,10 +134,6 @@ def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int,
         )
         db.add(recommendation)
         recommendations.append(recommendation)
-    catalog_items = search_catalog(db, target.project_id, CatalogSearchRequest(
-        query=" ".join(filter(None, [target.field_code, target.field_name, target.field_definition, target.regulatory_description])),
-        target_field_id=target.id, scenario_id=scenario.id, top_k=min(max(top_k * 5, 50), 100),
-    ))
     for item in catalog_items:
         score,reasons,evidence=_score_catalog_candidate(item,scenario,knowledge,history,sql_context,item["catalog_column_id"] in bound_catalog_ids)
         matching_rag = _source_matches(rag_items, item["table_name"], item["column_name"], item["schema_name"])
@@ -353,15 +355,28 @@ def _score_catalog_candidate(item, scenario, knowledge, history, sql_context, ma
     return round(min(score,1.0),4),list(dict.fromkeys(reasons)),evidence
 
 
-def _sql_context(db: Session, project_id: int) -> set[tuple[str, str]]:
-    # 旧解析摘要只存了去重表名和投影列表，已丢失别名与各层 SELECT 的对应关系。
-    statements = db.scalars(select(SqlFile.raw_sql).join(SqlParseResult).where(
-        SqlFile.project_id == project_id, SqlParseResult.project_id == project_id,
+def _sql_context(db: Session, project_id: int, table_names: set[str] | None = None) -> set[tuple[str, str]]:
+    # 摘要仅用于排除无关脚本。别名和各层 SELECT 的对应关系仍由原文确定。
+    statement = select(SqlFile.raw_sql).join(SqlParseResult).where(
+        SqlFile.project_id == project_id,
+        SqlParseResult.project_id == project_id,
         SqlParseResult.parsed_success.is_(True),
-    ))
+    )
+    if table_names is not None:
+        if not table_names:
+            return set()
+        names = {name.lower().rsplit(".", 1)[-1] for name in table_names}
+        summaries = db.execute(statement.with_only_columns(SqlFile.id, SqlParseResult.source_tables_json))
+        matching_ids = {
+            file_id for file_id, tables in summaries
+            if not tables or any(table.lower().rsplit(".", 1)[-1] in names for table in tables)
+        }
+        if not matching_ids:
+            return set()
+        statement = select(SqlFile.raw_sql).where(SqlFile.project_id == project_id, SqlFile.id.in_(matching_ids))
     pairs = set()
-    for statement in statements:
-        pairs.update(projected_source_columns(statement))
+    for raw_sql in db.scalars(statement):
+        pairs.update(projected_source_columns(raw_sql))
     return pairs
 
 

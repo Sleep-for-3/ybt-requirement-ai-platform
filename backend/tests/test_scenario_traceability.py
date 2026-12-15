@@ -1490,6 +1490,40 @@ def test_recommendation_evidence_cannot_join_different_sources(db_session):
     assert score == 0.37 and "当前场景历史匹配" in reasons
 
 
+def test_sql_context_prunes_unrelated_tables_and_reads_legacy_sql(db_session, monkeypatch):
+    from app.models import SqlFile, SqlParseResult
+    from app.services.recommendation import source_field_recommender as recommender
+    from app.services.sql_parser import parse_sql, projected_source_columns
+
+    project = Project(name="脚本表名过滤")
+    db_session.add(project)
+    db_session.flush()
+    statements = [
+        "with c as (select a.ID from ODS.LOAN a) select ID from c",
+        "select balance from ARCHIVE.loan",
+        "select ID from LOAN_EXT",
+        "select legacy_id from customer",
+    ]
+    for raw_sql in statements:
+        file = SqlFile(project_id=project.id, file_name="source.sql", storage_path="synthetic", raw_sql=raw_sql)
+        tables = [] if raw_sql == statements[-1] else parse_sql(raw_sql).source_tables
+        db_session.add(SqlParseResult(project_id=project.id, sql_file=file,
+                                      parsed_success=True, source_tables_json=tables))
+    db_session.flush()
+    parsed = []
+
+    def record_sql(raw_sql):
+        parsed.append(raw_sql)
+        return projected_source_columns(raw_sql)
+
+    monkeypatch.setattr(recommender, "projected_source_columns", record_sql)
+    assert recommender._sql_context(db_session, project.id, set()) == set()
+    assert not parsed
+    pairs = recommender._sql_context(db_session, project.id, {"ods.loan", "CUSTOMER"})
+    assert pairs == {("ods.loan", "id"), ("archive.loan", "balance"), ("customer", "legacy_id")}
+    assert set(parsed) == {statements[0], statements[1], statements[3]}
+
+
 def test_source_evidence_distinguishes_schemas_and_cte_aliases():
     from app.services.recommendation.source_field_recommender import _source_matches, _sql_mentions
     from app.services.sql_parser import projected_source_columns
