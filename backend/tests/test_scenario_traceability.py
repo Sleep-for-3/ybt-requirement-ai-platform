@@ -1437,6 +1437,49 @@ def test_scenario_mappings_adopt_drafts_quality_checks_and_knowledge_search() ->
         assert search["items"][0]["score"] > 0
 
 
+def test_source_citations_require_evidence_for_the_specific_table_and_column():
+    from app.services.recommendation.source_field_recommender import _source_matches, _citation_summary
+
+    texts = [
+        "ECIF 客户资料", "LOAN_BALANCE_EXT.CUST_ID2", "LOAN_BALANCE.ACCT_NO",
+        "OTHER_TABLE.CUST_ID", "LOAN_BALANCE.ACCT_NO 与 OTHER_TABLE.CUST_ID 关联",
+        "来源表：LOAN_BALANCE，来源字段：CUST_ID", "ecif.loan_balance.cust_id",
+        "来源表英文名：ODS.LOAN_BALANCE；来源字段英文名：CUST_ID",
+    ]
+    items = [dict(knowledge_unit_id=i, content=text, source_file_name="mapping.xlsx",
+                  source_sheet_name="借据", source_cell_range=f"A{i}") for i, text in enumerate(texts, 1)]
+    matches = _source_matches(items, "LOAN_BALANCE", "CUST_ID")
+    ids, refs = _citation_summary(items, matches)
+    assert ids == [6, 7, 8]
+    assert all(ref["supports_candidate_source"] for ref in refs)
+    assert refs[0]["source_cell_range"] == "A6"
+    ids, refs = _citation_summary(items, _source_matches(items, "LOAN_BALANCE", "ID"))
+    assert ids == [1, 2, 3]
+    assert all(not ref["supports_candidate_source"] and ref["citation_role"] == "target_semantics_only"
+               for ref in refs)
+
+
+def test_recommendation_evidence_cannot_join_different_sources():
+    from app.services.recommendation.source_field_recommender import _score_catalog_candidate, _sql_context
+
+    rows = [
+        SimpleNamespace(source_tables_json=["LOAN_EXT"], selected_fields_json=["l.CUST_ID AS customer"]),
+        SimpleNamespace(source_tables_json=["LOAN", "ORG"], selected_fields_json=["ORG.CUST_ID", "ID"]),
+        SimpleNamespace(source_tables_json=["LOAN"], selected_fields_json=["BALANCE"]),
+    ]
+    pairs = _sql_context(SimpleNamespace(scalars=lambda statement: rows), 1)
+    assert pairs == {("loan_ext", "cust_id"), ("org", "cust_id"), ("loan", "balance")}
+    item = dict(score=0.2, match_reasons=[], table_name="LOAN", column_name="CUST_ID", schema_name="ods")
+    scenario = SimpleNamespace(id=1, scenario_name="贷款")
+    history = [SimpleNamespace(source_schema_name="ods", source_table_english_name="LOAN_EXT",
+                               source_field_english_name="CUST_ID", scenario_id=1)]
+    score, reasons, _ = _score_catalog_candidate(item, scenario, [], history, pairs, False)
+    assert score == 0.2 and not reasons
+    history[0].source_table_english_name = "loan"
+    score, reasons, _ = _score_catalog_candidate(item, scenario, [], history, pairs, False)
+    assert score == 0.37 and "当前场景历史匹配" in reasons
+
+
 def test_source_recommendations_are_scored_explained_and_selected_explicitly() -> None:
     with _client() as client:
         project = _post(client, "/api/projects", {"name": "来源推荐项目"})
