@@ -1459,15 +1459,25 @@ def test_source_citations_require_evidence_for_the_specific_table_and_column():
                for ref in refs)
 
 
-def test_recommendation_evidence_cannot_join_different_sources():
+def test_recommendation_evidence_cannot_join_different_sources(db_session):
+    from app.models import SqlFile, SqlParseResult
     from app.services.recommendation.source_field_recommender import _score_catalog_candidate, _sql_context
 
-    rows = [
-        SimpleNamespace(source_tables_json=["LOAN_EXT"], selected_fields_json=["l.CUST_ID AS customer"]),
-        SimpleNamespace(source_tables_json=["LOAN", "ORG"], selected_fields_json=["ORG.CUST_ID", "ID"]),
-        SimpleNamespace(source_tables_json=["LOAN"], selected_fields_json=["BALANCE"]),
+    project, other = Project(name="贷款"), Project(name="其他项目")
+    db_session.add_all([project, other])
+    db_session.flush()
+    statements = [
+        (project, "select l.CUST_ID AS customer from LOAN_EXT l", True),
+        (project, "select ORG.CUST_ID, ID from LOAN join ORG on LOAN.ID=ORG.ID", True),
+        (project, "select BALANCE from LOAN", True),
+        (project, "select CUST_ID from LOAN", False),
+        (other, "select CUST_ID from LOAN", True),
     ]
-    pairs = _sql_context(SimpleNamespace(scalars=lambda statement: rows), 1)
+    for owner, sql, success in statements:
+        file = SqlFile(project_id=owner.id, file_name="source.sql", storage_path="synthetic", raw_sql=sql)
+        db_session.add(SqlParseResult(project_id=owner.id, sql_file=file, parsed_success=success))
+    db_session.flush()
+    pairs = _sql_context(db_session, project.id)
     assert pairs == {("loan_ext", "cust_id"), ("org", "cust_id"), ("loan", "balance")}
     item = dict(score=0.2, match_reasons=[], table_name="LOAN", column_name="CUST_ID", schema_name="ods")
     scenario = SimpleNamespace(id=1, scenario_name="贷款")
@@ -1480,7 +1490,35 @@ def test_recommendation_evidence_cannot_join_different_sources():
     assert score == 0.37 and "当前场景历史匹配" in reasons
 
 
-def test_source_recommendations_are_scored_explained_and_selected_explicitly() -> None:
+def test_source_evidence_distinguishes_schemas_and_cte_aliases():
+    from app.services.recommendation.source_field_recommender import _source_matches, _sql_mentions
+    from app.services.sql_parser import projected_source_columns
+
+    documents = [
+        {"content": "来源表：ARCHIVE.LOAN，来源字段：CUST_ID"},
+        {"content": "ARCHIVE.LOAN.CUST_ID"},
+        {"content": "ARCHIVE . LOAN . CUST_ID"},
+        {"content": "ODS.LOAN.CUST_ID"},
+        {"content": "DB.ODS.LOAN.CUST_ID"},
+        {"content": "来源表：LOAN，来源字段：CUST_ID"},
+    ]
+    assert _source_matches(documents, "LOAN", "CUST_ID", "ods") == documents[3:]
+    pairs = projected_source_columns("""
+        WITH ACTIVE AS (
+            SELECT l.CUST_ID AS borrower, 1 AS flag
+            FROM ODS.LOAN l JOIN PARTY p ON p.ID = l.ID
+        )
+        SELECT active.borrower FROM active
+    """)
+    assert pairs == {("ods.loan", "cust_id")}
+    assert _sql_mentions(pairs, "LOAN", "CUST_ID", "ODS")
+    assert not _sql_mentions(pairs, "LOAN", "CUST_ID", "ARCHIVE")
+
+
+def test_source_recommendations_are_scored_explained_and_selected_explicitly(tmp_path, monkeypatch) -> None:
+    from app.services import sql_file_service
+
+    monkeypatch.setattr(sql_file_service, "get_settings", lambda: SimpleNamespace(storage_dir=tmp_path))
     with _client() as client:
         project = _post(client, "/api/projects", {"name": "来源推荐项目"})
         table = _post(client, "/api/target-tables", {
@@ -1529,9 +1567,21 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly() -
             "source_name": "无关场景绑定", "evidence_summary": "只属于其他目标字段",
         })
 
+        sql = b"""
+            WITH cards AS (
+                SELECT c.CARD_PRODUCT_ID FROM ODS.CPS_CARDPRODUCT c
+                JOIN OTHER_TABLE o ON c.CARD_ID = o.ID
+            )
+            SELECT cards.CARD_PRODUCT_ID FROM cards
+        """
+        uploaded = client.post("/api/sql-files/upload", data={"project_id": project["id"]},
+                               files={"file": ("cards.sql", sql, "text/plain")})
+        assert uploaded.status_code == 200
+        assert uploaded.json()["parse_result"]["parsed_success"]
         response = _post(client, f"/api/target-fields/{field['id']}/scenarios/{scenario['id']}/recommend-sources", {})
         top = response["recommendations"][0]
         assert top["recommended_field_name"] == source["field_code"]
+        assert "SQL 解析证据匹配" in top["recommend_reason"]
         assert top["score"] > response["recommendations"][-1]["score"]
         assert top["recommend_reason"]
         assert "场景匹配" in top["recommend_reason"]
@@ -1541,6 +1591,7 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly() -
             item for item in response["recommendations"] if item["recommended_field_name"] == unrelated_source["field_code"]
         )
         assert "已绑定人工证据" not in unrelated_recommendation["recommend_reason"]
+        assert "SQL 解析证据匹配" not in unrelated_recommendation["recommend_reason"]
 
         selected = _post(client, f"/api/source-recommendations/{top['id']}/select", {})
         assert selected["recommendation"]["selected_flag"] is True

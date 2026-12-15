@@ -19,12 +19,14 @@ from app.models import (
     ScenarioTechnicalLineage,
     SourceField,
     SourceTable,
+    SqlFile,
     SqlParseResult,
     TargetField,
 )
 from app.schemas import CatalogSearchRequest
 from app.services.metadata.catalog_service import search_catalog
 from app.services.retrieval import HybridRetriever
+from app.services.sql_parser import projected_source_columns
 
 
 def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int, top_k: int = 20) -> list[CandidateSourceRecommendation]:
@@ -103,7 +105,8 @@ def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int,
     recommendations = []
     for score, source, table, system, datasource, reasons, evidence in scored[: max(top_k // 2, 1)]:
         matching = _source_matches(
-            rag_items, table.physical_table_name or table.table_code, source.physical_column_name or source.field_code
+            rag_items, table.physical_table_name or table.table_code, source.physical_column_name or source.field_code,
+            table.schema_name,
         )
         citation_ids, citations = _citation_summary(rag_items, matching)
         recommendation = CandidateSourceRecommendation(
@@ -129,7 +132,7 @@ def recommend_source_fields(db: Session, target_field_id: int, scenario_id: int,
     ))
     for item in catalog_items:
         score,reasons,evidence=_score_catalog_candidate(item,scenario,knowledge,history,sql_context,item["catalog_column_id"] in bound_catalog_ids)
-        matching_rag = _source_matches(rag_items, item["table_name"], item["column_name"])
+        matching_rag = _source_matches(rag_items, item["table_name"], item["column_name"], item["schema_name"])
         if matching_rag:score=min(1,score+.12);reasons.append("混合知识检索命中");evidence.append(f"{len(matching_rag)} 条知识单元引用该表字段")
         profile=db.scalar(select(ColumnProfileSnapshot).where(ColumnProfileSnapshot.catalog_column_id==item["catalog_column_id"]).order_by(ColumnProfileSnapshot.id.desc()))
         if profile and profile.total_count is not None:score=min(1,score+.05);reasons.append("数据探查支持");evidence.append(f"探查 total={profile.total_count}, null_rate={profile.null_rate}, distinct={profile.distinct_count}")
@@ -289,7 +292,7 @@ def _score_candidate(target, scenario, source, table, system, knowledge, history
         score += 0.1
         reasons.append("历史场景来源匹配")
         evidence.append("历史技术溯源包含该表字段")
-    matching_knowledge = _matching_knowledge(knowledge, table_name, column_name)
+    matching_knowledge = _matching_knowledge(knowledge, table_name, column_name, table.schema_name)
     if any(item.knowledge_type == "historical_mapping" for item in matching_knowledge):
         score += 0.08
         reasons.append("历史表字段匹配")
@@ -306,7 +309,7 @@ def _score_candidate(target, scenario, source, table, system, knowledge, history
         score += 0.05
         reasons.append("EAST 映射匹配")
         evidence.append("EAST 同源映射知识中出现该来源候选")
-    if (table_name.lower(), column_name.lower()) in sql_context:
+    if _sql_mentions(sql_context, table_name, column_name, table.schema_name):
         score += 0.05
         reasons.append("SQL 解析证据匹配")
         evidence.append("项目 SQL 解析证据中出现该表字段")
@@ -328,14 +331,14 @@ def _score_catalog_candidate(item, scenario, knowledge, history, sql_context, ma
         score+=.12;reasons.append("历史技术溯源匹配");evidence.append("历史场景技术溯源中出现该目录表字段")
     if any(lineage.scenario_id==scenario.id for lineage in matching_history):
         score+=.05;reasons.append("当前场景历史匹配");evidence.append(f"{scenario.scenario_name}场景已使用该目录来源")
-    matching_knowledge = _matching_knowledge(knowledge, table, column)
+    matching_knowledge = _matching_knowledge(knowledge, table, column, item["schema_name"])
     if any(knowledge_item.knowledge_type=="historical_mapping" for knowledge_item in matching_knowledge):
         score+=.08;reasons.append("历史口径匹配");evidence.append("历史口径知识中出现该目录来源")
     if any(knowledge_item.knowledge_type=="regulatory_qa" for knowledge_item in matching_knowledge):
         score+=.05;reasons.append("监管答疑匹配");evidence.append("监管答疑知识中出现该目录来源")
     if any(knowledge_item.scenario_id==scenario.id for knowledge_item in matching_knowledge):
         score+=.05;reasons.append("当前场景知识匹配");evidence.append(f"{scenario.scenario_name}场景知识命中该目录来源")
-    if (table.lower(), column.lower()) in sql_context:
+    if _sql_mentions(sql_context, table, column, item["schema_name"]):
         score+=.05;reasons.append("SQL 解析证据匹配");evidence.append("项目 SQL 解析结果中出现该目录表字段")
     if item.get("imported_source_field_id"):
         score+=.08;reasons.append("已导入来源字段");evidence.append("该目录字段已导入 SourceField")
@@ -345,24 +348,20 @@ def _score_catalog_candidate(item, scenario, knowledge, history, sql_context, ma
 
 
 def _sql_context(db: Session, project_id: int) -> set[tuple[str, str]]:
-    rows = db.scalars(select(SqlParseResult).where(
-        SqlParseResult.project_id == project_id, SqlParseResult.parsed_success.is_(True)
+    # 旧解析摘要只存了去重表名和投影列表，已丢失别名与各层 SELECT 的对应关系。
+    statements = db.scalars(select(SqlFile.raw_sql).join(SqlParseResult).where(
+        SqlFile.project_id == project_id, SqlParseResult.project_id == project_id,
+        SqlParseResult.parsed_success.is_(True),
     ))
     pairs = set()
-    for row in rows:
-        tables = {table.lower() for table in row.source_tables_json}
-        for projection in row.selected_fields_json:
-            match = re.fullmatch(
-                r'(?:(\w+)\.)?(\w+)(?:\s+AS\s+\w+)?', projection.strip(), re.I
-            )
-            if not match:
-                continue
-            qualifier, column = match.groups()
-            if len(tables) == 1:
-                pairs.add((next(iter(tables)), column.lower()))
-            elif qualifier and qualifier.lower() in tables:
-                pairs.add((qualifier.lower(), column.lower()))
+    for statement in statements:
+        pairs.update(projected_source_columns(statement))
     return pairs
+
+
+def _sql_mentions(pairs, table, column, schema):
+    table, column = table.lower(), column.lower()
+    return (table, column) in pairs or bool(schema and (f"{schema.lower()}.{table}", column) in pairs)
 
 
 def _same_source(row, table, column, schema):
@@ -373,13 +372,13 @@ def _same_source(row, table, column, schema):
     )
 
 
-def _matching_knowledge(knowledge, table, column):
+def _matching_knowledge(knowledge, table, column, schema):
     if not knowledge:
         return []
-    pattern = _source_pattern(table, column)
+    pattern = _source_pattern(table, column, schema)
     return [
         item for item in knowledge
-        if any(pattern.search(text) for text in (
+        if any(_mentions_source(pattern, text) for text in (
             item.question_text, item.answer_text, item.institution_suggestion,
             item.regulatory_reply, item.business_explanation,
         ) if text)
@@ -400,23 +399,31 @@ def _similarity(left: str, right: str) -> float:
     return len(left_chars & right_chars) / max(len(left_chars | right_chars), 1)
 
 
-def _source_pattern(table, column):
+def _source_pattern(table, column, schema):
     # 限定列名和成对来源标签才能把字段归到具体表。联合查询中的同名列不能交叉配对。
     table_name = re.escape(table.strip())
     field_name = re.escape(column.strip())
-    qualified = rf"(?<![A-Za-z0-9_]){table_name}\s*\.\s*{field_name}(?![A-Za-z0-9_])"
+    schema_name = re.escape(schema.strip()) if schema else r"[A-Za-z0-9_]+"
+    prefix = rf"(?:(?:[A-Za-z0-9_]+\.)?{schema_name}\.)?"
+    qualified = rf"(?<![A-Za-z0-9_.]){prefix}{table_name}\.{field_name}(?![A-Za-z0-9_])"
     labelled = (
-        rf"(?:来源表|源表)(?:英文名)?\s*[:：]\s*(?:[A-Za-z0-9_]+\.)*{table_name}"
+        rf"(?:来源表|源表)(?:英文名)?\s*[:：]\s*{prefix}{table_name}"
         rf"\s*[,，;；|]?\s*(?:来源字段|源字段)(?:英文名)?\s*[:：]\s*{field_name}(?![A-Za-z0-9_])"
     )
     return re.compile(rf"{qualified}|{labelled}", re.I)
 
 
-def _source_matches(rag_items, table, column):
+def _mentions_source(pattern, text):
+    if " ." in text or ". " in text:
+        text = re.sub(r"\s*\.\s*", ".", text)
+    return pattern.search(text)
+
+
+def _source_matches(rag_items, table, column, schema=None):
     if not rag_items or not table or not column:
         return []
-    pattern = _source_pattern(table, column)
-    return [item for item in rag_items if pattern.search(item["content"] or "")]
+    pattern = _source_pattern(table, column, schema)
+    return [item for item in rag_items if _mentions_source(pattern, item["content"] or "")]
 
 
 def _citation_summary(rag_items, matching):
