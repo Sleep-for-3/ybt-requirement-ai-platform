@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import create_engine
@@ -74,6 +76,31 @@ def _enable_judge(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "citation_support_check", "judge", raising=False)
     yield
+
+
+def test_golden_eval_distinguishes_missing_and_explicit_unknown(db, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    monkeypatch.setenv("CITATION_SUPPORT_CHECK", "judge")
+    monkeypatch.setenv("RAGAS_JUDGE_ENABLED", "true")
+    import vnext_real_model_golden_eval as evaluator
+
+    cases = {case["id"]: case for case in evaluator.CASES}
+    judge = _install(monkeypatch, _FixedJudge({}))
+    judge.chat_json = AsyncMock(side_effect=TimeoutError)
+    for case_id in ("C07", "C09", "C10"):
+        row = asyncio.run(evaluator.run_case(db, cases[case_id]))
+        assert row["degraded"] and not row["matched"]
+    assert asyncio.run(evaluator.run_case(db, cases["C05"]))["matched"]
+    assert judge.chat_json.await_count == 3
+
+    _install(monkeypatch, _FixedJudge({"claims": [{"claim_id": "claim-1", "verdict": "unknown"}]}))
+    missing = asyncio.run(evaluator.run_case(db, cases["C07"]))
+    assert missing["missing_verdicts"] == ["c1"]
+    assert not missing["matched"]
+
+    _install(monkeypatch, _FixedJudge({"verdicts": [{"citation_id": "c1", "verdict": "unknown"}]}))
+    explicit = asyncio.run(evaluator.run_case(db, cases["C07"]))
+    assert explicit["matched"] and not explicit["missing_verdicts"]
 
 
 def _citation(citation_id: str, *, unit_id: int, quoted: str, version: str | None = None,
