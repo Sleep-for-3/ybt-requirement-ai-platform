@@ -539,15 +539,31 @@ def _compact_retrieval_item(item: dict) -> dict:
 
 
 def _judge_claims(answer: str, declared: list[str]) -> list[str]:
+    def is_scope_note(text: str) -> bool:
+        normalized = re.sub(r"\s+", "", str(text))
+        return any(
+            marker in normalized
+            for marker in (
+                "上述为该归档记录的答复",
+                "该内容仅作为参考",
+                "不作为正式监管规则",
+                "不是正式监管规则",
+            )
+        )
+
     def key(text):
         without_refs = re.sub(r"[\[【]\d+[\]】]", "", str(text))
         return re.sub(r"\s+", "", without_refs).rstrip("。；;.!！?？")
 
-    declared_by_key = {key(text): text for text in reversed(declared) if key(text)}
+    declared_by_key = {
+        key(text): text
+        for text in reversed(declared)
+        if key(text) and not is_scope_note(text)
+    }
     claims, seen = [], set()
     for text in [*split_claims_all(answer), *declared]:
         identity = key(text)
-        if identity and identity not in seen:
+        if identity and identity not in seen and not is_scope_note(text):
             claims.append(declared_by_key.get(identity, text))
             seen.add(identity)
     return claims
