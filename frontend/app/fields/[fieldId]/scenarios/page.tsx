@@ -7,7 +7,7 @@ import type { KnowledgeCitation } from "@/lib/knowledge-types";
 import { Check, Clock3, DatabaseZap, Link2, Save, Search, Sparkles } from "lucide-react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { describeError } from "@/lib/user-message.mjs";
@@ -54,7 +54,11 @@ export default function FieldScenarioPage() {
   const [businessForm, setBusinessForm] = useState<Record<string, string | boolean>>(EMPTY_BUSINESS);
   const [lineageForm, setLineageForm] = useState<Record<string, string>>(EMPTY_LINEAGE);
   const [knowledge, setKnowledge] = useState<RegulatoryKnowledgeItem[]>([]);
-  const [ragKnowledge, setRagKnowledge] = useState<HybridKnowledgeItem[]>([]);
+  const [searchResult, setSearchResult] = useState<{ retrieval_log_id: number; items: HybridKnowledgeItem[] } | null>(null);
+  const ragKnowledge = searchResult?.items ?? [];
+  const searchSequence = useRef(0);
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const [rated, setRated] = useState<Record<number, string>>({});
   const [groundedAnswer, setGroundedAnswer] = useState<Record<string, unknown> | null>(null);
   const [recommendations, setRecommendations] = useState<CandidateSourceRecommendation[]>([]);
   const [recommendationExecution, setRecommendationExecution] = useState<Record<string, unknown> | null>(null);
@@ -150,7 +154,9 @@ export default function FieldScenarioPage() {
       confidence_level: lineage.confidence_level,
       open_questions: lineage.open_questions || "",
     } : EMPTY_LINEAGE);
-    setKnowledge([]); setRagKnowledge([]); setGroundedAnswer(null); setRecommendations([]); setSelectedRecommendationId(null); setProfileTask(EMPTY_PROFILE); setProfileHistory(null); setMessage("");
+    searchSequence.current++;
+    setSearchResult(null); setRated({}); setSavingFeedback(false);
+    setKnowledge([]); setGroundedAnswer(null); setRecommendations([]); setSelectedRecommendationId(null); setProfileTask(EMPTY_PROFILE); setProfileHistory(null); setMessage("");
     setBusinessEvidenceText(""); setShowBusinessEvidenceForm(false);
     setEvidenceText(""); setShowEvidenceForm(false);
     if (business) {
@@ -163,7 +169,7 @@ export default function FieldScenarioPage() {
     } else {
       setTechnicalEvidences([]);
     }
-  }, [business, lineage, scenarioId]);
+  }, [business, lineage, scenarioId, fieldId]);
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true); setMessage("");
@@ -205,14 +211,23 @@ export default function FieldScenarioPage() {
   }
   async function searchRagKnowledge(knowledgeTypes?: string[]) {
     if (!field || !scenarioId) return;
-    const result = await apiPost<{ items: HybridKnowledgeItem[] }>(`/projects/${field.project_id}/knowledge/hybrid-search`, {
-      query: `${field.field_code} ${field.field_name}`,
-      target_field_id: field.id,
-      scenario_id: scenarioId,
-      knowledge_types: knowledgeTypes || [],
-      top_k: 20,
-    });
-    setRagKnowledge(result.items); setMessage(`混合检索命中 ${result.items.length} 条带出处知识`);
+    const sequence = ++searchSequence.current;
+    setSearchResult(null); setRated({}); setSavingFeedback(false);
+    setMessage("正在检索知识…");
+    try {
+      const result = await apiPost<{ retrieval_log_id: number; items: HybridKnowledgeItem[] }>(`/projects/${field.project_id}/knowledge/hybrid-search`, {
+        query: `${field.field_code} ${field.field_name}`,
+        target_field_id: field.id,
+        scenario_id: scenarioId,
+        knowledge_types: knowledgeTypes || [],
+        top_k: 20,
+      });
+      if (sequence !== searchSequence.current) return;
+      setSearchResult(result);
+      setMessage(`混合检索命中 ${result.items.length} 条带出处知识`);
+    } catch (error) {
+      if (sequence === searchSequence.current) setMessage(describeError(error, "检索失败，请重试。"));
+    }
   }
   async function explainField() {
     if (!field || !scenarioId) return;
@@ -225,11 +240,23 @@ export default function FieldScenarioPage() {
     setGroundedAnswer(result); setMessage("已生成带真实引用的字段解释");
   }
   async function submitFeedback(targetId: number, rating: "correct" | "partially_correct" | "incorrect") {
-    if (!field) return;
-    await apiPost(`/projects/${field.project_id}/feedback`, {
-      feedback_type: "retrieval", target_type: "knowledge_unit", target_id: targetId, rating,
-    });
-    setMessage("反馈已保存");
+    if (!field || !searchResult || savingFeedback || rated[targetId]) return;
+    const sequence = searchSequence.current;
+    setSavingFeedback(true);
+    try {
+      await apiPost(`/projects/${field.project_id}/feedback`, {
+        feedback_type: "retrieval", target_type: "knowledge_unit", target_id: targetId, rating,
+        retrieval_log_id: searchResult.retrieval_log_id,
+      });
+      if (sequence !== searchSequence.current) return;
+      const label = { correct: "正确", partially_correct: "部分正确", incorrect: "错误" }[rating];
+      setRated(previous => ({ ...previous, [targetId]: label }));
+      setMessage("反馈已保存，可在 AI 评测中转为回归样例。");
+    } catch (error) {
+      if (sequence === searchSequence.current) setMessage(describeError(error, "反馈保存失败，请重试。"));
+    } finally {
+      if (sequence === searchSequence.current) setSavingFeedback(false);
+    }
   }
   async function recommend() {
     if (!scenarioId) return;
@@ -614,11 +641,15 @@ export default function FieldScenarioPage() {
                           <p className="mt-2 text-slate-600">{item.content}</p>
                           {field?<KnowledgeCitations items={[item]} projectId={field.project_id}/>:null}
                           <p className="mt-1 text-xs text-slate-500">{item.source_file_name} / {item.source_sheet_name || "-"} / {item.source_cell_range || (item.source_page_no ? `第 ${item.source_page_no} 页` : "-")}</p>
-                          <div className="mt-2 flex gap-2">
-                            <button className="button-secondary" onClick={() => submitFeedback(item.knowledge_unit_id, "correct")}>正确</button>
-                            <button className="button-secondary" onClick={() => submitFeedback(item.knowledge_unit_id, "partially_correct")}>部分正确</button>
-                            <button className="button-danger" onClick={() => submitFeedback(item.knowledge_unit_id, "incorrect")}>错误</button>
-                          </div>
+                          {rated[item.knowledge_unit_id] ? (
+                            <p className="mt-2 text-sm text-pine-700">已反馈 · {rated[item.knowledge_unit_id]}</p>
+                          ) : (
+                            <fieldset disabled={savingFeedback} className="mt-2 flex flex-wrap gap-2">
+                              <button className="button-secondary" onClick={() => submitFeedback(item.knowledge_unit_id, "correct")}>正确</button>
+                              <button className="button-secondary" onClick={() => submitFeedback(item.knowledge_unit_id, "partially_correct")}>部分正确</button>
+                              <button className="button-danger" onClick={() => submitFeedback(item.knowledge_unit_id, "incorrect")}>错误</button>
+                            </fieldset>
+                          )}
                         </div>
                       ))}
                     </div>

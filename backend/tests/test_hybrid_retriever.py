@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+from sqlalchemy import event
+
 from app.models import KnowledgeDocument, KnowledgeDocumentVersion, KnowledgeUnit, Project
 from app.services.embeddings.mock import MockEmbeddingService
 from app.services.retrieval.hybrid_retriever import HybridRetriever
@@ -66,6 +68,63 @@ def _settings():
     )
 
 
+def test_explicit_field_survives_keyword_cutoff_with_similar_rules(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    settings = _settings()
+    settings.keyword_top_k = 20
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", lambda: settings)
+    expected = units[1]
+    expected.target_field_code = "F090029"
+    index_knowledge_unit(db_session, expected, replace=True)
+    for index in range(21):
+        content = f"F{120000 + index} 贷款余额加工逻辑 处理逻辑类型 脚本规则 数据项 字段口径"
+        unit = KnowledgeUnit(
+            project_id=project.id, document_id=expected.document_id,
+            document_version_id=expected.document_version_id, knowledge_type="technical_research",
+            knowledge_scope="project", unit_type="paragraph", content=content,
+            normalized_content=content, source_file_name="synthetic.md",
+            confidentiality_level="internal", enabled=True, content_hash=f"{index + 3:064d}",
+        )
+        db_session.add(unit)
+        db_session.flush()
+        index_knowledge_unit(db_session, unit)
+    db_session.commit()
+    retriever = HybridRetriever(db_session)
+    query = "F090029贷款余额加工逻辑"
+    _, hits = retriever.search(project.id, query, top_k=1, retrieval_mode="keyword_only")
+    assert hits[0]["knowledge_unit_id"] == expected.id
+    assert "字段代码精确命中" in hits[0]["match_reasons"]
+    assert not any("正文精确命中" in reason for reason in hits[0]["match_reasons"])
+    _, others = retriever.search(project.id, query, top_k=2, retrieval_mode="keyword_only",
+                                 knowledge_types=["technical_research"])
+    assert len(others) == 2
+    assert all("意图匹配（processing）" not in hit["match_reasons"] for hit in others)
+
+
+def test_business_concept_recovers_missing_vector_hit_but_respects_explicit_scope(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    for unit, text in zip(units, ["贷款报送规则", "借据编码按放款流水登记"]):
+        unit.content = unit.normalized_content = text
+        index_knowledge_unit(db_session, unit, replace=True)
+    db_session.commit()
+    query = "贷款借据号的报送规则是什么"
+    embedding = MockEmbeddingService()
+    store = MockVectorStore()
+    store.upsert([build_knowledge_vector_record(units[0], embedding.embed_query(query))])
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_embedding_service", lambda: embedding)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_vector_store", lambda *args: store)
+    retriever = HybridRetriever(db_session)
+    _, hits = retriever.search(project.id, query, top_k=1)
+    assert hits[0]["knowledge_unit_id"] == units[1].id
+    assert hits[0]["rank_sources"] == ["keyword"]
+    assert "业务概念匹配（借据编码）" in hits[0]["match_reasons"]
+    for scoped in ("F090029", "EAST", "8.13表"):
+        _, hits = retriever.search(project.id, scoped + query, top_k=2)
+        assert hits
+        assert not any("业务概念" in reason for hit in hits for reason in hit["match_reasons"])
+
+
 def test_keyword_only_never_calls_embedding(db_session, monkeypatch):
     project, units = _seed(db_session)
     monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)
@@ -123,6 +182,34 @@ def test_vector_only_and_hybrid_merge_each_chunk_once(db_session, monkeypatch):
     assert len({item["knowledge_unit_id"] for item in hybrid_items}) == len(hybrid_items)
     assert hybrid_items[0]["final_score"] == hybrid_items[0]["rerank_score"]
     assert {"keyword", "vector"} <= set(hybrid_items[0]["rank_sources"])
+
+
+def test_vector_results_read_units_once_and_exclude_disabled_hits(db_session, monkeypatch):
+    project, units = _seed(db_session)
+    embedding = MockEmbeddingService()
+    store = MockVectorStore()
+    store.upsert([build_knowledge_vector_record(unit, embedding.embed_query(unit.content)) for unit in units])
+    units[1].enabled = False
+    db_session.commit()
+    project_id, visible_id = project.id, units[0].id
+    db_session.expunge_all()
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_settings", _settings)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_embedding_service", lambda: embedding)
+    monkeypatch.setattr("app.services.retrieval.hybrid_retriever.get_vector_store", lambda *args: store)
+    reads = []
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        if "FROM knowledge_units " in " ".join(statement.split()):
+            reads.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", count_reads)
+    try:
+        _, hits = HybridRetriever(db_session).search(project_id, "贷款余额计算", retrieval_mode="vector_only")
+    finally:
+        event.remove(engine, "before_cursor_execute", count_reads)
+    assert [hit["knowledge_unit_id"] for hit in hits] == [visible_id]
+    assert len(reads) == 1
 
 
 def test_hybrid_falls_back_to_keywords_before_first_formal_index(db_session, monkeypatch):

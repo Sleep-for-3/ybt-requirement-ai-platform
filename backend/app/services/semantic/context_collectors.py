@@ -395,27 +395,27 @@ def _target_scope(
     MartTable | None,
 ]:
     target_field = None
+    target_table = None
     if request.target_field_id is not None:
-        target_field = db.scalar(select(TargetField).where(
+        row = db.execute(select(TargetField, TargetTable).outerjoin(
+            TargetTable,
+            (TargetTable.id == TargetField.target_table_id) & (TargetTable.project_id == project_id),
+        ).where(
             TargetField.id == request.target_field_id,
             TargetField.project_id == project_id,
-        ))
-        if target_field is None:
+        )).one_or_none()
+        if row is None:
             raise ValueError("target field does not belong to the authorized project")
-
-    target_table_id = request.target_table_id
-    if target_field is not None:
-        if target_table_id is not None and target_field.target_table_id != target_table_id:
+        target_field, target_table = row
+        if request.target_table_id is not None and target_field.target_table_id != request.target_table_id:
             raise ValueError("target field does not belong to the requested target table")
-        target_table_id = int(target_field.target_table_id)
-    target_table = None
-    if target_table_id is not None:
+    elif request.target_table_id is not None:
         target_table = db.scalar(select(TargetTable).where(
-            TargetTable.id == target_table_id,
+            TargetTable.id == request.target_table_id,
             TargetTable.project_id == project_id,
         ))
-        if target_table is None:
-            raise ValueError("target table does not belong to the authorized project")
+    if (target_field is not None or request.target_table_id is not None) and target_table is None:
+        raise ValueError("target table does not belong to the authorized project")
 
     mart_field = None
     mart_table = None

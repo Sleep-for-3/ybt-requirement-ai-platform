@@ -1,11 +1,13 @@
 "use client";
 
 import { Download, Filter, Inbox, Send } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useRef, useEffect, useMemo, useState } from "react";
 
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { PendingQuestion, ProjectMembership, TargetField, TargetTable, apiDownload, apiGet, apiPatch, apiPost } from "@/lib/api";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
+import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { describeError } from "@/lib/user-message.mjs";
 import { priorityLabel, projectRoleLabel, questionTypeLabel, sourceTypeLabel, statusLabel } from "@/lib/product-language";
@@ -56,6 +58,7 @@ export default function Page() {
   const [fieldId, setFieldId] = useState("");
   const [text, setText] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [filtersReady, setFiltersReady] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [tableFilter, setTableFilter] = useState("");
@@ -63,7 +66,12 @@ export default function Page() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [message, setMessage] = useState("");
 
+  const { run: save, isRunning: saving } = useAsyncAction({ onError: error => setMessage(readError(error)) });
+  const loadSequence = useRef(0);
+  useUnsavedChanges(`questions-${projectId}`, Boolean(text || Object.values(answers).some(Boolean)));
+
   async function load() {
+    const sequence = ++loadSequence.current;
     if (!projectId) return;
     try {
       const [questions, targetTables, targetFields, projectMembers] = await Promise.all([
@@ -72,16 +80,37 @@ export default function Page() {
         apiGet<TargetField[]>(`/fields?project_id=${projectId}`),
         apiGet<ProjectMembership[]>(`/projects/${projectId}/members`),
       ]);
+      if (sequence !== loadSequence.current) return;
       setItems(questions);
       setTables(targetTables);
       setFields(targetFields);
       setMembers(projectMembers.filter(item => item.status === "active"));
     } catch (error) {
-      setMessage(readError(error));
+      if (sequence === loadSequence.current) setMessage(readError(error));
     }
   }
 
   useEffect(() => { void load(); }, [projectId]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setStatusFilter(params.get("status") || "");
+    setPriorityFilter(params.get("priority") || "");
+    setTableFilter(params.get("tableId") || "");
+    setFieldFilter(params.get("fieldId") || "");
+    setFiltersReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    const url = new URL(window.location.href);
+    const filters = { status: statusFilter, priority: priorityFilter, tableId: tableFilter, fieldId: fieldFilter };
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState(window.history.state, "", url);
+  }, [filtersReady, statusFilter, priorityFilter, tableFilter, fieldFilter]);
 
   const visible = useMemo(
     () =>
@@ -97,7 +126,7 @@ export default function Page() {
 
   async function create() {
     if (!projectId || !tableId || !text.trim()) return;
-    try {
+    await save(async () => {
       await apiPost(`/projects/${projectId}/questions`, {
         target_table_id: Number(tableId),
         target_field_id: fieldId ? Number(fieldId) : null,
@@ -108,9 +137,7 @@ export default function Page() {
       setText("");
       setMessage("问题已创建。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    }
+    });
   }
 
   async function answer(id: number) {
@@ -119,33 +146,27 @@ export default function Page() {
       setMessage("请先输入真实回答内容。");
       return;
     }
-    try {
+    await save(async () => {
       await apiPost(`/questions/${id}/answer`, { resolution_text: resolution });
       setAnswers(current => ({ ...current, [id]: "" }));
       setMessage("回答已提交，等待接受或驳回。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    }
+    });
   }
 
   async function decide(id: number, decision: string) {
-    try {
+    await save(async () => {
       await apiPost(`/questions/${id}/${decision}`, {});
       setMessage("问题状态已更新。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    }
+    });
   }
 
   async function assign(id: number, patch: Record<string, unknown>) {
-    try {
+    await save(async () => {
       await apiPatch(`/questions/${id}`, patch);
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    }
+    });
   }
 
   async function exportExcel() {
@@ -163,7 +184,7 @@ export default function Page() {
       <WorkspaceHeader title="待确认问题工作台" meta="真实回答、分派、筛选与闭环" />
       <div className="mx-auto max-w-7xl space-y-5 p-4 lg:p-6">
         {permissions.can("question.manage") ? (
-          <section className="panel grid gap-3 p-4 lg:grid-cols-[240px_240px_1fr_140px_auto]">
+          <fieldset disabled={saving} className="panel grid gap-3 p-4 lg:grid-cols-[240px_240px_1fr_140px_auto]">
             <select
               className="control"
               value={tableId}
@@ -199,7 +220,7 @@ export default function Page() {
             <button className="button-primary" disabled={!tableId || !text.trim()} onClick={create}>
               创建问题
             </button>
-          </section>
+          </fieldset>
         ) : null}
 
         <section className="panel flex flex-wrap items-center gap-2 p-4">
@@ -286,13 +307,13 @@ export default function Page() {
               <div className="mt-3 grid gap-2 lg:grid-cols-[1fr_auto_auto_auto]">
                 {permissions.can("question.answer") ? (
                   <>
-                    <textarea
+                    <textarea disabled={saving}
                       className="control min-h-10"
                       value={answers[question.id] || ""}
                       onChange={event => setAnswers(current => ({ ...current, [question.id]: event.target.value }))}
                       placeholder="输入真实回答，不会使用固定占位内容"
                     />
-                    <button className="button-secondary" disabled={!answers[question.id]?.trim()} onClick={() => answer(question.id)}>
+                    <button className="button-secondary" disabled={saving || !answers[question.id]?.trim()} onClick={() => answer(question.id)}>
                       <Send size={14} />
                       提交回答
                     </button>
@@ -303,6 +324,7 @@ export default function Page() {
                 {permissions.can("question.manage") ? (
                   <select
                     className="control"
+                    disabled={saving}
                     value={question.assigned_role || ""}
                     onChange={event => assign(question.id, { assigned_role: event.target.value || null })}
                   >
@@ -315,6 +337,7 @@ export default function Page() {
                 {permissions.can("question.manage") ? (
                   <select
                     className="control"
+                    disabled={saving}
                     value={question.assigned_user_id || ""}
                     onChange={event => assign(question.id, { assigned_user_id: Number(event.target.value) || null })}
                   >
@@ -329,14 +352,14 @@ export default function Page() {
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     className="button-secondary"
-                    disabled={question.question_status !== "answered"}
+                    disabled={saving || question.question_status !== "answered"}
                     title="接受表示接手处理，不等于已解决；结案仍需关闭并填写解决依据"
                     onClick={() => decide(question.id, "accept")}
                   >
                     接受
                   </button>
                   <button
-                    className="button-danger"
+                    className="button-danger" disabled={saving}
                     title="驳回表示问题本身不成立；请在回答中写明依据后再关闭，否则仍会阻断交付"
                     onClick={() => decide(question.id, "reject")}
                   >
@@ -344,7 +367,7 @@ export default function Page() {
                   </button>
                   <button
                     className="button-secondary"
-                    disabled={!question.resolution_text?.trim()}
+                    disabled={saving || !question.resolution_text?.trim()}
                     title={question.resolution_text?.trim() ? "关闭表示结案并解除阻断" : "请先提交回答作为解决依据再关闭"}
                     onClick={() => decide(question.id, "close")}
                   >

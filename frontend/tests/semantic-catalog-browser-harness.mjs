@@ -12,7 +12,7 @@ const REPOSITORY_ROOT = path.resolve(TEST_DIR, "..", "..");
 const FRONTEND_ROOT = path.join(REPOSITORY_ROOT, "frontend");
 const NEXT_BIN = path.join(FRONTEND_ROOT, "node_modules", "next", "dist", "bin", "next");
 const DEFAULT_TIMEOUT_MS = 12_000;
-const STARTUP_TIMEOUT_MS = 60_000;
+const STARTUP_TIMEOUT_MS = 120_000;
 const CDP_COMMAND_TIMEOUT_MS = 8_000;
 const CDP_CLEANUP_TIMEOUT_MS = 2_000;
 const PROCESS_EXIT_TIMEOUT_MS = 5_000;
@@ -194,7 +194,7 @@ class SemanticCatalogBrowser {
 
   async navigate(relativePath) {
     const url = new URL(relativePath, `http://127.0.0.1:${this.server.port}`).toString();
-    await this.cdp.send("Page.navigate", { url }, this.sessionId);
+    await this.cdp.send("Page.navigate", { url }, this.sessionId, 30_000);
     await this.waitFor(() => this.evaluate("location.pathname"), this.timeoutMs, `navigation to ${relativePath}`);
     await this.waitFor(() => this.evaluate("document.readyState === 'complete' || document.readyState === 'interactive'"), this.timeoutMs, "document readiness");
   }
@@ -442,7 +442,9 @@ async function startNextServer(timeoutMs) {
       throw new Error(`Next dev server exited with ${child.exitCode}:\n${output.join("")}`);
     }
     try {
-      const response = await httpRequest(`http://127.0.0.1:${port}/semantics?projectId=1`, 1_500);
+      // The first request compiles the route. Keep it open within the startup budget.
+      const remaining = Math.max(1, timeoutMs - (Date.now() - started));
+      const response = await httpRequest(`http://127.0.0.1:${port}/semantics?projectId=1`, remaining);
       if (response.statusCode >= 200 && response.statusCode < 400) return { child, port, output };
     } catch {
       // The route is still compiling or the loopback listener is not ready.

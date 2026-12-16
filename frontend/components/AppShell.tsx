@@ -34,7 +34,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 import { ProjectProvider, ProjectSelector, useProjectWorkspace } from "@/components/ProjectContext";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -49,6 +49,12 @@ import {
   type NavigationAudience
 } from "@/lib/navigation-contract.mjs";
 import { jobsSummaryPollInterval } from "@/lib/query-policy.mjs";
+
+const AccessContext = createContext<NavigationAccess | null>(null);
+
+export function useNavigationAccess() {
+  return useContext(AccessContext);
+}
 
 type NavItem = {
   href: string;
@@ -76,13 +82,13 @@ const NAV_GROUPS: NavGroup[] = [
 const SECONDARY_NAV: NavItem[] = [
   { href: "/ai-control/skills", label: "智能能力配置中心", icon: BrainCircuit, audience: "technical" },
   { href: "/model-profiles", label: "模型配置", icon: BrainCircuit, audience: "admin" },
-  { href: "/prompt-versions", label: "提示模板版本", icon: History, audience: "admin" },
+  { href: "/prompt-versions", label: "提示模板版本", icon: History, audience: "prompt_versions" },
   { href: "/projects", label: "项目管理", icon: FolderKanban },
   { href: "/work", label: "审核与我的工作", icon: ClipboardCheck },
   { href: "/cockpit", label: "监管概览", icon: ChartNoAxesCombined, audience: "cockpit" },
   { href: "/semantics", label: "语义目录", icon: BookOpenCheck },
   { href: "/quality", label: "质量期望", icon: ShieldCheck },
-  { href: "/evaluations", label: "生成评测", icon: ChartNoAxesCombined, audience: "admin" },
+  { href: "/evaluations", label: "生成评测", icon: ChartNoAxesCombined, audience: "evaluations" },
   { href: "/tasks", label: "安全查询", icon: Workflow, audience: "technical" },
   { href: "/deliverable-templates", label: "交付模板", icon: FileSpreadsheet, audience: "admin" },
   { href: "/uat", label: "验收管理", icon: ShieldCheck, audience: "uat" },
@@ -207,9 +213,11 @@ function ShellContent({ children }: { children: React.ReactNode }) {
     institution_memberships?: Array<{ institution_id?: number; role?: string; status?: string }>;
     capabilities?: {
       can_view_admin?: boolean;
+      can_view_prompt_versions?: boolean;
       can_view_institution_cockpit?: boolean;
     };
   } | null>(null);
+  const [accessLoaded, setAccessLoaded] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const jobsQuery = useQuery({
     queryKey:["project-jobs-summary",projectId],
@@ -230,9 +238,11 @@ function ShellContent({ children }: { children: React.ReactNode }) {
     // Project permissions are scoped by project. Refresh them whenever the
     // selected project changes so a newly-created project cannot inherit the
     // previous project's stale navigation permissions.
+    setAccessLoaded(false);
     apiGet<NonNullable<typeof user>>("/auth/me")
       .then((nextUser) => { if (!cancelled) setUser(nextUser); })
-      .catch(() => { if (!cancelled) setUser(null); });
+      .catch(() => { if (!cancelled) setUser(null); })
+      .finally(() => { if (!cancelled) setAccessLoaded(true); });
     return () => { cancelled = true; };
   }, [projectId]);
 
@@ -305,7 +315,9 @@ function ShellContent({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </header>
-        <ProjectContentBoundary>{children}</ProjectContentBoundary>
+        <AccessContext.Provider value={accessLoaded ? navigationAccess : null}>
+          <ProjectContentBoundary>{children}</ProjectContentBoundary>
+        </AccessContext.Provider>
       </div>
     </div>
   );

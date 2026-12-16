@@ -114,3 +114,11 @@ def test_body_coverage_deduplicates_declared_claims_and_orphan_citation():
 
 def test_body_precedes_extra_declared_claims_for_bounded_judge():
     assert grounded._judge_claims('正文结论 [1]。', ['摘要补充。']) == ['正文结论 [1]。', '摘要补充。']
+
+
+def test_scope_notes_do_not_become_unsupported_business_claims():
+    claims = grounded._judge_claims(
+        '余额以合同为准 [1]。上述为该归档记录的答复。',
+        ['余额以合同为准 [1]。', '上述为该归档记录的答复。'],
+    )
+    assert claims == ['余额以合同为准 [1]。']

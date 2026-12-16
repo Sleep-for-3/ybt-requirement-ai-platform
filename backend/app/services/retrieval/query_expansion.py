@@ -47,7 +47,7 @@ _STOP_PREFIXES = ("请问", "请说明", "帮我看看", "这个字段", "该字
 SYSTEM_ALIASES: dict[str, tuple[str, ...]] = {
     "east": ("EAST", "east"),
     "1104": ("1104", "1104报表"),
-    "ybt": ("一表通", "一表通制度"),
+    "ybt": ("一表通", "一表通制度", "YBT"),
 }
 
 #: Sheet names of the conversion Q&A workbook, used to label a unit's system.
@@ -60,7 +60,7 @@ _SHEET_SYSTEMS: tuple[tuple[str, str], ...] = (
 #: 1104 table codes are ``G`` + four digits (G0901/G0902…); the 一表通 table
 #: codes are longer (G110001), so a bare four-digit ``G`` code names 1104 even
 #: when the question only says "G0902 和一表通的差异".
-_1104_TABLE_RE = re.compile(r"\bG\d{4}\b")
+_1104_TABLE_RE = re.compile(r"(?<![A-Za-z0-9_])G\d{4}(?![A-Za-z0-9_])", re.I)
 
 #: Data-item codes carry the reporting field identity (F250007, E010008,
 #: G110001). The retriever can use them as structured signals instead of relying
@@ -87,11 +87,68 @@ def extract_field_codes(query: str) -> set[str]:
 # 表号：一表通用 "8.13"，1104/EAST 用 "G01"/"S72"/"G0107"。数字部分宽松匹配，
 # 只在单元原文里出现 "表号（主）：<code>" 时才真正加分，所以 "V2.0.0" 之类
 # 不会被误当成表号。
-_TABLE_CODE_RE = re.compile(r"\b(\d{1,2}\.\d{1,2}|[A-Z]\d{2,3}[A-Z]?)\b", re.IGNORECASE)
+_TABLE_CODE = r"(?:\d{1,2}\.\d{1,2}|G\d{4}|[A-Z]\d{2,3}[A-Z]?)"
+_TABLE_CODE_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])(?<!\d\.){_TABLE_CODE}(?![A-Za-z0-9_]|\.\d|[%％])", re.I
+)
+_LABELLED_TABLE_RE = re.compile(
+    rf"表号\s*[（(][主副][）)]\s*[:：]\s*({_TABLE_CODE})(?![A-Za-z0-9_]|\.\d)", re.I
+)
 
 
 def extract_table_codes(query: str) -> set[str]:
     return {match.upper() for match in _TABLE_CODE_RE.findall(query or "")}
+
+
+def matches_table_code(content: str, target_table_code: str | None, codes: set[str]) -> bool:
+    if (target_table_code or "").strip().upper() in codes:
+        return True
+    return any(code.upper() in codes for code in _LABELLED_TABLE_RE.findall(content or ""))
+
+
+# 只把同一业务概念的具体表述用于排序。宽泛的领域近义词仍由关键词索引处理。
+_BUSINESS_TERMS = (
+    (r"借据(?:号|编号|编码)", ("借据号", "借据编号", "借据编码")),
+    (r"合同(?:号|编号|编码)", ("合同号", "合同编号", "合同编码")),
+    (r"证件号|身份证号", ("证件号", "身份证号")),
+    (r"客户编号|客户号|客户统一标识", ("客户编号", "客户号", "客户统一标识")),
+    (r"公积金.{0,12}贷", ("公积金贷", "公积金房贷", "公积金住房贷款")),
+    (r"(?<!公积金)住房贷款|住房按揭|按揭贷款|(?<!公积金)房贷", ("住房贷款", "住房按揭", "按揭贷款")),
+    (r"合同金额|签约金额|(?:合同|协议|签约).{0,12}(?:最多|上限).{0,6}(?:借|贷|金额|多少)",
+     ("合同金额", "签约金额", "额度上限", "授信上限")),
+    (r"(?:实际|当日|当天).{0,4}(?:刷卡|消费|交易).{0,8}(?:日|天|时间)|(?:刷卡|消费|交易)(?:发生日|日期|当天|那天)",
+     ("交易日期", "交易发生日", "交易日")),
+    (r"账务日期|记账日|入账日", ("记账日", "入账日", "账务日期")),
+    (r"(?:累计|历次|总共).{0,6}逾期|(?:逾期|迟还款).{0,8}(?:合计|累计|加起来|总和)",
+     ("累计逾期", "逾期天数之和", "逾期日数之和")),
+    (r"(?:本次|当前|这次|这一次|本期).{0,4}逾期", ("当前逾期", "本期逾期", "本次逾期")),
+    (r"收款[人方]|(?:转入|汇入)账户|(?:钱|款).{0,6}(?:进了|打到|转入|汇入).{0,8}(?:谁|账户|户头)",
+     ("收款人", "收款方", "转入账户", "汇入资金")),
+    (r"付款[人方]|扣款账号|(?:从|谁的).{0,8}(?:账户|户头).{0,4}扣",
+     ("付款人", "付款方", "转出账户", "扣款账号")),
+    (r"转出金额|(?:转出|汇出|扣款).{0,6}多少钱", ("转出金额", "汇出金额", "扣款金额")),
+    (r"转入金额|(?:转入|汇入|到账).{0,6}多少钱", ("转入金额", "汇入金额", "到账金额")),
+    (r"原币金额|(?:未折算|折算前).{0,6}(?:外币|金额)", ("原币金额", "原币种金额")),
+    (r"折人民币金额|折算成人民币", ("折人民币金额", "折合人民币金额")),
+)
+
+
+def business_terms(query: str) -> tuple[str, ...]:
+    """Return precise lexical hints for a single concept, leaving comparisons unscoped."""
+    clauses = re.split(r"[，。；,;？?]", query)
+    positive = [clause for clause in clauses if not re.search(r"不问|不查|不包括|排除|不是|无关", clause)]
+    matches = [terms for pattern, terms in _BUSINESS_TERMS
+               if any(re.search(pattern, clause) for clause in positive)]
+    return matches[0] if len(matches) == 1 else ()
+
+
+def matching_business_term(terms: tuple[str, ...], content: str, field_name: str) -> str | None:
+    if not terms:
+        return None
+    text = f"{field_name or ''} {content or ''}"
+    if "住房贷款" in terms:
+        text = text.replace("公积金住房贷款", "")
+    return next((term for term in terms if term in text), None)
 
 
 def detect_systems(query: str) -> set[str]:
@@ -103,10 +160,16 @@ def detect_systems(query: str) -> set[str]:
     """
 
     text = query or ""
-    found: set[str] = set()
+    found = set()
     for system, aliases in SYSTEM_ALIASES.items():
-        if any(alias in text for alias in aliases):
-            found.add(system)
+        for alias in aliases:
+            if alias.isascii():
+                matched = re.search(rf"(?<![A-Za-z0-9]){alias}(?![A-Za-z0-9])", text, re.I)
+            else:
+                matched = alias in text
+            if matched:
+                found.add(system)
+                break
     if _1104_TABLE_RE.search(text):
         found.add("1104")
     return found

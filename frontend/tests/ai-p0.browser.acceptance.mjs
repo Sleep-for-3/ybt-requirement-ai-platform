@@ -21,9 +21,9 @@ const authMe = {
   status: "active",
   institution_memberships: [{institution_id: 1, role: "institution_admin", status: "active"}],
   project_memberships: [{project_id: projectId, project_role: "project_manager", status: "active"}],
-  effective_permissions: ["knowledge.manage", "lineage.view", "lineage.review", "technical.edit"],
-  effective_project_permissions: {[String(projectId)]: ["knowledge.manage", "lineage.view", "lineage.review", "technical.edit"]},
-  capabilities: {can_view_admin: true, can_view_institution_cockpit: true, can_view_permission_matrix: true, can_manage_users: true, can_view_all_projects: true},
+  effective_permissions: ["project.manage", "knowledge.manage", "lineage.view", "lineage.review", "technical.edit"],
+  effective_project_permissions: {[String(projectId)]: ["project.manage", "knowledge.manage", "lineage.view", "lineage.review", "technical.edit"]},
+  capabilities: {can_view_admin: true, can_view_prompt_versions: true, can_view_institution_cockpit: true, can_view_permission_matrix: true, can_manage_users: true, can_view_all_projects: true},
 };
 
 const graph = {
@@ -161,6 +161,8 @@ if (apiTransport !== "real") await context.route("**/api/**", async (route) => {
   if (method === "GET" && pathname === "/api/auth/me") return reply(route, authMe);
   if (method === "GET" && pathname === "/api/projects") return reply(route, [project]);
   if (method === "GET" && pathname === `/api/projects/${projectId}/jobs/summary`) return reply(route, {active_count: 0, failed_count: 0, completed_count: 0, total_count: 0});
+  if (method === "GET" && pathname === "/api/prompt-versions/defaults") return reply(route, []);
+  if (method === "GET" && pathname === `/api/projects/${projectId}/evaluations/runs`) return reply(route, []);
   if (method === "GET" && pathname === "/api/prompt-versions") return reply(route, promptVersions);
   if (method === "GET" && pathname === `/api/projects/${projectId}/evaluations/cases`) return reply(route, feedbackConverted ? [...evaluationCases, {...evaluationCases[0], id: 10, case_name: "反馈回归：客户名称来源"}] : evaluationCases);
   if (method === "GET" && pathname === `/api/projects/${projectId}/feedback`) return reply(route, feedbackConverted ? [] : feedback);
@@ -207,9 +209,9 @@ const result = {
 
 try {
   await page.goto(`${origin}/prompt-versions?projectId=${projectId}`, {waitUntil: "networkidle"});
-  await page.getByText("当前页面不支持编辑、测试、发布或回滚。", {exact: true}).waitFor();
-  await page.getByText("User prompt template · 只读，尚未渲染", {exact: true}).waitFor();
-  assert.equal(await page.getByRole("button", {name: /编辑|发布|回滚|测试/}).count(), 0);
+  await page.getByText("用户提示词模板 · 只读，尚未渲染", {exact: true}).first().waitFor();
+  assert.equal(await page.getByRole("button", {name: "保存草稿"}).isDisabled(), true);
+  assert.equal(await page.locator("article").getByRole("button", {name: /编辑|发布|回滚|测试/}).count(), 0);
   result.checks.promptReadOnly = true;
   result.screenshots.promptReadOnly = path.join(outputDir, "prompt-readonly.png");
   await page.screenshot({path: result.screenshots.promptReadOnly, fullPage: true});

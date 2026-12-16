@@ -238,9 +238,18 @@ async def run_case(db, case: dict) -> dict:
             "matched": matched,
         })
         return base
-    matched = all(verdicts.get(cid) == want for cid, want in expected.items())
+    missing = [
+        cid for cid in expected
+        if cid not in verdicts or verdict_reasons.get(cid) == "judge_returned_no_verdict"
+    ]
+    matched = (
+        support.get("judged")
+        and not support.get("degraded")
+        and not missing
+        and all(verdicts[cid] == want for cid, want in expected.items())
+    )
     base.update({
-        "missing_verdicts": [cid for cid in expected if cid not in verdicts],
+        "missing_verdicts": missing,
         "matched": matched,
     })
     return base

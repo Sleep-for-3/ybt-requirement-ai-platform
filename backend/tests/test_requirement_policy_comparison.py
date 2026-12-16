@@ -134,9 +134,11 @@ def test_model_comparison_is_separate_and_regeneration_keeps_human_conflict(snap
     base, unit, _, view, _ = setup_comparison(snapshot_api)
     assert client.post(base + "/policy-comparison", json=decision(view, unit.id)).status_code == 201
     saved = deepcopy(load_revision(db, project.id, req.id, 3).content_json)
+    rule_id = next(rule["rule_id"] for rule in view["rules"] if rule["target"]["column_name"] == "amount")
+
     async def fake_model(*args, **kwargs):
-        return {"final_content": "合成模型解释", "script_rule_ids": [view["rules"][0]["rule_id"]],
-            "policy_comparisons": [{"unit_id": unit.id, "rule_ids": [view["rules"][0]["rule_id"]],
+        return {"final_content": "合成模型解释", "script_rule_ids": [rule_id],
+            "policy_comparisons": [{"unit_id": unit.id, "rule_ids": [rule_id],
                 "status": "matched", "explanation": "仅供验证的模型判断，不覆盖人工冲突结论", "difference": ""}]}
     monkeypatch.setattr("app.services.requirement_generation_worker.execute_runtime_chat", fake_model)
     if execution_path == "skill":
@@ -169,6 +171,10 @@ def test_model_comparison_is_separate_and_regeneration_keeps_human_conflict(snap
         "field_ids": [field.id], "sections": ["lineage"], "idempotency_key": "policy-mock-run"})
     assert response.status_code == 201, response.text
     result = client.get(base + "/policy-comparison?content_version=3").json()
+    from app.models import RequirementGenerationItem
+    generated = db.query(RequirementGenerationItem).order_by(RequirementGenerationItem.id.desc()).first()
+    assert generated.status == "completed", (generated.reason_code, generated.usage_json.get("detail"))
+    assert generated.candidate_json.get("policy_comparisons")
     assert result["ai_suggestions"][0]["comparisons"][0]["status"] == "matched"
     # 送进模型的 script_basis 经过字段投影（长文本转引用、模板行裁剪），它的 hash
     # 必然与冻结在需求里的完整 basis 不同；投影块必须记录原始身份，否则制度对照
@@ -185,7 +191,6 @@ def test_model_comparison_is_separate_and_regeneration_keeps_human_conflict(snap
     assert load_revision(db, project.id, req.id, 3).content_json == saved
     # Provenance readers must never return prompts or full regression inputs.
     from sqlalchemy import select
-    from app.models import RequirementGenerationItem
     from app.services.requirement_scope import content_digest
     item = db.scalar(select(RequirementGenerationItem).where(RequirementGenerationItem.id == result["ai_suggestions"][0]["item_id"]))
     candidate = deepcopy(item.candidate_json)

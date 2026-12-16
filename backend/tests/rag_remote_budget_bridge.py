@@ -14,7 +14,6 @@ import sys
 import threading
 
 import httpx
-import paramiko
 
 
 class Relay:
@@ -90,6 +89,8 @@ def pipe(left, right):
 
 
 def main():
+    import paramiko
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime', required=True, type=Path)
     parser.add_argument('--trusted-inventory', required=True, type=Path)

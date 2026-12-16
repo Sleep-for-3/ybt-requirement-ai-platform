@@ -158,3 +158,16 @@ test("resources has explicit list parents and no dependency on browser history",
   assert.equal(parentReturnHref("/knowledge/documents",new URL(link,"http://local").search),"/knowledge/documents?projectId=1&q=policy");
   assert.equal(parentReturnHref("/resources","projectId=1&returnTo=%2Fworkspace"),"/resources?projectId=1");
 });
+
+test("platform settings and evaluation use independent grants", () => {
+  const auth = {
+    capabilities: { can_view_admin: true },
+    effective_project_permissions: { 7: ["knowledge.manage", "project.manage"], 8: ["project.view"] }
+  };
+  const bank = navigationAccessForProject(auth, 7);
+  assert.equal(canViewNavigationAudience("prompt_versions", bank), false);
+  assert.equal(canViewNavigationAudience("evaluations", bank), true);
+  assert.equal(canViewNavigationAudience("evaluations", navigationAccessForProject(auth, 8)), false);
+  const platform = navigationAccessForProject({ capabilities: { can_view_prompt_versions: true } }, null);
+  assert.equal(canViewNavigationAudience("prompt_versions", platform), true);
+});

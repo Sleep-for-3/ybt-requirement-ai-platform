@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 const lib = readFileSync(path.join(process.cwd(), "lib", "delivery-status.ts"), "utf8");
-const page = readFileSync(path.join(process.cwd(), "app", "projects", "[projectId]", "readiness", "page.tsx"), "utf8");
+const page = readFileSync(path.join(process.cwd(), "app", "projects", "[projectId]", "readiness", "page.tsx"), "utf8").replaceAll("&quot;", '"');
 const service = readFileSync(
   path.join(process.cwd(), "..", "backend", "app", "services", "requirement_delivery_status.py"),
   "utf8",

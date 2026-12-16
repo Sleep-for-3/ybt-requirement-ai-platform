@@ -1,7 +1,9 @@
-export type NavigationAudience = "technical" | "admin" | "cockpit" | "uat" | "audit";
+export type NavigationAudience = "technical" | "admin" | "evaluations" | "prompt_versions" | "cockpit" | "uat" | "audit";
 
 export type NavigationAccess = {
   isAdmin: boolean;
+  canEvaluate: boolean;
+  canViewPromptVersions: boolean;
   canViewCockpit: boolean;
   isTechnical: boolean;
   canViewUat: boolean;
@@ -11,6 +13,7 @@ export type NavigationAccess = {
 export type NavigationAuth = {
   capabilities?: {
     can_view_admin?: boolean;
+    can_view_prompt_versions?: boolean;
     can_view_institution_cockpit?: boolean;
   };
   effective_project_permissions?: Record<string, string[]>;

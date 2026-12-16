@@ -184,7 +184,7 @@ def build_requirement_input(db, revision, field_ids, sections):
     content = revision.content_json
     scope = content["requirement"]
     selected = set(field_ids)
-    records = [record for record in content["fields"] if record["field"]["id"] in selected]
+    records = [dict(record) for record in content["fields"] if record["field"]["id"] in selected]
     # 生成时读取“当前”映射事实，而不是修订时冻结的旧摘要：映射页补中文名/改口径
     # 后，无需重新采纳一遍正文就能进入生成（否则会一直用旧表名直到重建修订）。
     live_rows = db.scalars(select(MartToYbtMapping).where(

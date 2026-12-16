@@ -12,6 +12,7 @@ from app.models import (
     ScenarioTechnicalLineage, SourceField, SourceTable, SourceToMartMapping, TargetField, Project,
 )
 from app.schemas.metadata import CatalogSearchRequest
+from app.services.code_extraction import extract_field_codes
 from app.services.knowledge_evidence import document_citation, evidence_runtime, mode_knowledge_types
 from app.services.llm.execution_metadata import build_execution_metadata, deterministic_execution_metadata, stable_hash
 from app.services.llm.prompt_runtime import get_prompt_runtime, prepare_model_input, execute_runtime_chat_with_metadata
@@ -220,6 +221,12 @@ def collect_field_evidence(db, project_id, query, target_field_id=None, scenario
     return context, sections, evidence
 
 
+def _matches_requested_fields(item, requested_codes):
+    # 通用 SQL 和字典说明可能没有一表通代码。只排除明确指向其他字段的资料。
+    codes = extract_field_codes(item.get("target_field_code")) | extract_field_codes(item["content"])
+    return not codes or not codes.isdisjoint(requested_codes)
+
+
 async def data_field_answer(db, project_id, query, **filters):
     context, sections, evidence = collect_field_evidence(db, project_id, query, filters.get("target_field_id"), filters.get("scenario_id"))
     log_id = None
@@ -233,6 +240,11 @@ async def data_field_answer(db, project_id, query, **filters):
     except Exception:
         retrieval_failed = True
         sections["gaps"].append("知识检索暂不可用，仅返回已收集的结构化证据。")
+    requested_codes = extract_field_codes(query)
+    if not requested_codes and sections["target_field"]:
+        requested_codes = extract_field_codes(sections["target_field"]["field_code"])
+    if requested_codes:
+        items = [item for item in items if _matches_requested_fields(item, requested_codes)]
     citations = [document_citation(item, project_id) for item in items]
     project = db.get(Project, project_id)
     validate_citations(db, citations, project_id=project_id, institution_name=project.bank_name if project else None)

@@ -7,6 +7,8 @@ import { FormEvent, useState } from "react";
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModalDialog } from "@/components/feedback/ModalDialog";
+import { useProjectPermissions } from "@/lib/project-permissions";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { apiGet, apiPost } from "@/lib/api";
 import { describeError } from "@/lib/user-message.mjs";
 import { entityLabel, severityLabel } from "@/lib/product-language";
@@ -33,7 +35,6 @@ type Expectation = {
 /** 质量规则首次绑定可选的对象类型：值与后端校验词表保持一致，界面只显示中文名。 */
 const QUALITY_ENTITY_OPTIONS = [
   { value: "target_field", label: "报送目标字段" },
-  { value: "target_table", label: "报送目标表" },
   { value: "field_mapping_draft", label: "字段映射草稿" },
   { value: "scenario_business_mapping", label: "场景业务映射" },
   { value: "source_to_mart_mapping", label: "来源到集市映射" },
@@ -62,6 +63,9 @@ const SCOPE_LABELS: Record<string, string> = {
 export default function QualityExpectationsPage() {
   const { projectId } = useProjectWorkspace();
   const queryClient = useQueryClient();
+  const canManage = useProjectPermissions(projectId).can("project.manage");
+  const [reuse, setReuse] = useState<Expectation | null>(null);
+  const save = useAsyncAction({ onError: error => setFormError(error.message) });
   const [createOpen, setCreateOpen] = useState(false);
   const [formError, setFormError] = useState("");
   const [confirmError, setConfirmError] = useState("");
@@ -89,9 +93,20 @@ export default function QualityExpectationsPage() {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!projectId) return;
+    if (!projectId || !canManage) return;
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
+    if (reuse) {
+      setFormError("");
+      await save.run(async () => {
+        await apiPost(`/projects/${projectId}/quality-expectations/${reuse.id}/reuse`, {
+          rule_name: form.get("rule_name"), rule_code: form.get("rule_code"),
+        });
+        setCreateOpen(false);
+        await queryClient.invalidateQueries({ queryKey });
+      });
+      return;
+    }
     const ruleType = String(form.get("rule_type"));
     const scopeType = String(form.get("scope_type"));
     const entityType = String(form.get("entity_type")).trim();
@@ -131,12 +146,13 @@ export default function QualityExpectationsPage() {
     }
   }
 
-  const actions = (
+  const actions = canManage ? (
     <button
       className="button-primary"
       disabled={!projectId}
       onClick={() => {
         setFormError("");
+        setReuse(null);
         setCreateOpen(true);
       }}
       type="button"
@@ -144,7 +160,7 @@ export default function QualityExpectationsPage() {
       <Plus size={16} />
       新建质量期望
     </button>
-  );
+  ) : null;
   return (
     <main>
       <WorkspaceHeader
@@ -225,7 +241,14 @@ export default function QualityExpectationsPage() {
                   {item.rule_code}
                 </p>
               </div>
-              {["draft", "ai_suggested"].includes(item.status) ? (
+              {canManage && item.status === "confirmed" && ["not_null", "unique"].includes(item.rule_type) && (
+                <button type="button" className="button-secondary" onClick={() => {
+                  setReuse(item);
+                  setFormError("");
+                  setCreateOpen(true);
+                }}>脱敏复用</button>
+              )}
+              {canManage && ["draft", "ai_suggested"].includes(item.status) ? (
                 <button
                   className="button-secondary"
                   disabled={confirm.isPending}
@@ -240,6 +263,9 @@ export default function QualityExpectationsPage() {
             <p className="mt-3 text-sm text-slate-600">
               {item.description || "暂无规则说明"}
             </p>
+            {item.status === "confirmed" && (item.rule_type === "not_null" || item.rule_type === "unique") && (
+              <SamplePreview rule={item.rule_type} />
+            )}
             <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3 text-xs text-slate-600">
               {item.bindings.length ? (
                 item.bindings.map((binding) => (
@@ -260,12 +286,14 @@ export default function QualityExpectationsPage() {
         ))}
       </div>
       <ModalDialog
-        description="规则仅被治理和复用；自定义表达式不会在此页面执行。候选建议可能来自规则或模型，需结合运行元数据核验并人工确认后才会成为已确认规则。"
-        onClose={() => setCreateOpen(false)}
+        description={reuse
+          ? `在当前项目创建${RULE_LABELS[reuse.rule_type]}规则草稿，仅沿用规则类型和严重度（${severityLabel(reuse.severity)}）。`
+          : "候选建议经人工确认后可复用。"}
+        onClose={() => { if (!save.isRunning) setCreateOpen(false); }}
         open={createOpen}
-        title="新建质量期望"
+        title={reuse ? "脱敏复用" : "新建质量期望"}
       >
-        <form className="space-y-4" onSubmit={create}>
+        <form key={reuse?.id ?? "new"} className="space-y-4" onSubmit={create}>
           {formError ? (
             <p
               className="rounded-lg border border-coral-200 bg-coral-50 p-3 text-sm text-coral-800"
@@ -288,6 +316,7 @@ export default function QualityExpectationsPage() {
               required
             />
           </div>
+          {!reuse && <>
           <textarea
             className="control min-h-20"
             name="description"
@@ -381,22 +410,42 @@ export default function QualityExpectationsPage() {
               />
             </div>
           </fieldset>
+          </>}
           <div className="flex justify-end gap-2">
             <button
               className="button-secondary"
+              disabled={save.isRunning}
               onClick={() => setCreateOpen(false)}
               type="button"
             >
               取消
             </button>
-            <button className="button-primary" type="submit">
+            <button className="button-primary" type="submit" disabled={save.isRunning}>
               <Plus size={16} />
-              创建规则
+              {reuse ? "保存草稿" : "创建规则"}
             </button>
           </div>
         </form>
       </ModalDialog>
     </main>
+  );
+}
+
+function SamplePreview({ rule }: { rule: "unique" | "not_null" }) {
+  const [sample, setSample] = useState("");
+  const rows = sample ? sample.split("\n").map(value => value.trim()) : [];
+  const violations = rule === "not_null"
+    ? rows.filter(value => !value).length
+    : rows.length - new Set(rows).size;
+  return (
+    <details className="mt-3 text-sm" onToggle={event => { if (!event.currentTarget.open) setSample(""); }}>
+      <summary className="cursor-pointer font-medium text-pine-700">只读试跑</summary>
+      <label className="mt-3 block">每行一个样本，去除首尾空格后在浏览器内计算。{rule === "unique" ? "重复值从第二次出现起计入违规。" : "空行计入违规。"}
+        <textarea className="control mt-2 min-h-24 w-full" maxLength={32000} value={sample}
+          onChange={event => setSample(event.target.value)} placeholder="输入合成样本" />
+      </label>
+      {sample && <output>共 {rows.length} 行，违规 {violations} 行</output>}
+    </details>
   );
 }
 

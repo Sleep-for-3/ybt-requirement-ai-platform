@@ -67,7 +67,14 @@ test("Word（内置版式）走 docx 契约，客户模板 Word 明确拒绝而�
     "utf8",
   );
   assert.ok(docxCheck.includes('DOCX_CHECK_VERSION = "docx-structure-check-v1"'), "docx 契约要有独立版本号");
-  assert.ok(docxCheck.includes('BUILTIN_DOCX_RENDERER = "builtin-docx-v1"'), "只认内置版式渲染器");
+  const renderer = "builtin-docx-v4";
+  const services = new URL("../../backend/app/services/", import.meta.url);
+  const render = readFileSync(new URL("requirement_render_artifact.py", services), "utf8");
+  const acceptance = readFileSync(new URL("requirement_acceptance_scope.py", services), "utf8");
+  assert.ok(render.includes(`"docx": "${renderer}"`));
+  for (const service of [docxCheck, acceptance]) {
+    assert.ok(service.includes(`BUILTIN_DOCX_RENDERER = "${renderer}"`), "自检与验收必须使用内置版式渲染器");
+  }
   assert.ok(docxCheck.includes("artifact_not_builtin_layout"), "客户模板 Word 必须拒绝打分");
   const api = readFileSync(
     new URL("../../backend/app/api/requirements.py", import.meta.url),

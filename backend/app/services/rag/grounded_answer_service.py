@@ -259,7 +259,10 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         "9. 一表通、转1104、转EAST等体系分别依据provenance中的工作表和正文适用范围；"
         "问题同时涉及多个体系时逐项引用各自证据，缺少某体系证据就说明该部分缺口，"
         "不得借另一体系的意见替代，字段名称相同也不能自行合并。\n"
-        "10. 适用范围说明用中性措辞附在 answer 中，例如“上述为该归档记录的答复”；"
+        "10. 将来源和适用范围直接写入所引用的结论，例如“该归档记录中，… [123]”。"
+        "只在证据明确有答复时称为答复。单项提问只引用直接回答该项的依据，"
+        "缺少特定场景或时点的依据时直接指出缺口，省略相近指标、其他场景和无关材料。"
+        "并列、对比问题逐项引用，存在冲突或确需澄清歧义时列出各方依据。"
         "用户未询问、答案也未作出的扩展主张，不得虚构为 unsupported_claims 或缺证据原因。"
         "真实未定案建议、问题内缺口、冲突或版本不明仍必须明确待确认，不可为了完整而补造结论。"
         "\n11. 逐条保留反馈意见的语气强度：原文为“建议按业务实质分类填报”时，"
@@ -536,15 +539,31 @@ def _compact_retrieval_item(item: dict) -> dict:
 
 
 def _judge_claims(answer: str, declared: list[str]) -> list[str]:
+    def is_scope_note(text: str) -> bool:
+        normalized = re.sub(r"\s+", "", str(text))
+        return any(
+            marker in normalized
+            for marker in (
+                "上述为该归档记录的答复",
+                "该内容仅作为参考",
+                "不作为正式监管规则",
+                "不是正式监管规则",
+            )
+        )
+
     def key(text):
         without_refs = re.sub(r"[\[【]\d+[\]】]", "", str(text))
         return re.sub(r"\s+", "", without_refs).rstrip("。；;.!！?？")
 
-    declared_by_key = {key(text): text for text in reversed(declared) if key(text)}
+    declared_by_key = {
+        key(text): text
+        for text in reversed(declared)
+        if key(text) and not is_scope_note(text)
+    }
     claims, seen = [], set()
     for text in [*split_claims_all(answer), *declared]:
         identity = key(text)
-        if identity and identity not in seen:
+        if identity and identity not in seen and not is_scope_note(text):
             claims.append(declared_by_key.get(identity, text))
             seen.add(identity)
     return claims

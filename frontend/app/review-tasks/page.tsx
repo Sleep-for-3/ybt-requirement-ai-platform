@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { useProjectPermissions } from "@/lib/project-permissions";
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { RequirementImpactQueue } from "@/components/requirement-workspace/RequirementRecheckPanel";
 import { PageState } from "@/components/feedback/PageState";
@@ -42,16 +43,19 @@ function isVisibleInMode(task: Task, mode: FilterMode) {
 
 export default function Page() {
   const {projectId}=useProjectWorkspace();
+  const permissions = useProjectPermissions(projectId);
   const [items, setItems] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionId, setActionId] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
+  const [filtersReady, setFiltersReady] = useState(false);
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<FilterMode>("all");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    setFiltersReady(true);
     setQuery(params.get("q") || "");
     const requested = params.get("status") as FilterMode | null;
     if (requested && ["all", "pending", "claimed", "returned", "soon"].includes(requested)) setMode(requested);
@@ -59,11 +63,12 @@ export default function Page() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (!filtersReady) return;
     if (query.trim()) params.set("q", query.trim()); else params.delete("q");
     if (mode !== "all") params.set("status", mode); else params.delete("status");
     const suffix = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${suffix ? `?${suffix}` : ""}`);
-  }, [mode, query]);
+  }, [filtersReady, mode, query]);
 
   async function reload() {
     setLoading(true);
@@ -104,15 +109,23 @@ export default function Page() {
   const returnedCount = items.filter((task) => task.status === "returned").length;
   const soonCount = items.filter((task) => dueState(task.due_at) === "overdue" || dueState(task.due_at) === "soon").length;
   const returnTo = useMemo(() => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    if (projectId) params.set("projectId", String(projectId));
+    params.delete("q");
+    params.delete("status");
     if (query.trim()) params.set("q", query.trim());
     if (mode !== "all") params.set("status", mode);
     return `/work${params.toString() ? `?${params.toString()}` : ""}`;
-  }, [mode, query]);
+  }, [mode, query, projectId]);
 
   return (
     <main>
-      <WorkspaceHeader title="我的工作" meta={`${items.length} 个需要你处理的审核任务`} />
+      <WorkspaceHeader title="我的工作" meta={`${items.length} 个需要你处理的审核任务`} actions={
+        projectId && permissions.can("deliverable.view") ? <div className="flex flex-wrap gap-2">
+          <Link className="button-secondary" href={`/questions?projectId=${projectId}`}>待确认问题</Link>
+          <Link className="button-secondary" href={`/deliverables?projectId=${projectId}`}>正式交付</Link>
+        </div> : null
+      } />
       <div className="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
         {projectId&&<RequirementImpactQueue key={projectId} projectId={projectId}/>}
         <section className="panel p-4">
@@ -139,7 +152,7 @@ export default function Page() {
               <div className="min-w-0"><p className="truncate text-sm text-slate-700">{targetTypeLabel(item.target_type)} · {item.target_id}</p><p className="mt-1 text-xs text-slate-500">项目 {item.project_id}{item.assignee_role ? ` · ${roleLabel(item.assignee_role)}` : ""}</p></div>
               <span className={`${statusBadge(item.status)} w-fit`}>{statusLabel(item.status)}</span>
               <div className={due === "overdue" ? "text-sm font-semibold text-coral-700" : due === "soon" ? "text-sm font-medium text-gold-700" : "text-xs text-slate-500"}><span>{formatDateTime(item.due_at)}</span>{due === "overdue" ? <span className="ml-1 text-[10px]">已超期</span> : due === "soon" ? <span className="ml-1 text-[10px]">即将到期</span> : null}</div>
-              <div className="flex justify-end gap-2"><button className="button-secondary" disabled={actionId === item.id || item.status === "claimed"} onClick={() => void claim(item.id)} type="button">{actionId === item.id ? "领取中…" : "领取"}</button><Link className="button-primary" href={`/tasks/${item.id}?from=work&returnTo=${encodeURIComponent(returnTo)}`}>处理</Link></div>
+              <div className="flex justify-end gap-2"><button className="button-secondary" disabled={actionId !== null || item.status === "claimed"} onClick={() => void claim(item.id)} type="button">{actionId === item.id ? "领取中…" : "领取"}</button><Link className="button-primary" href={`/tasks/${item.id}?projectId=${item.project_id}&from=work&returnTo=${encodeURIComponent(returnTo)}`}>处理</Link></div>
             </article>;
           })}
         </section> : null}

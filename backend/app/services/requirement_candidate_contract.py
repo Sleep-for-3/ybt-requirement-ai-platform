@@ -113,11 +113,14 @@ def _project_script_basis_to_field(context: dict, field_id: int) -> None:
     模板+映射建需没有 script_basis，但 mapping_sources 同样必须按字段裁剪，
     否则模型会把相邻字段的集市映射写进当前字段（F040002 写成 F040012）。
     """
-    context["mapping_sources"] = [
-        item for item in context.get("mapping_sources") or []
-        if item.get("source") not in {"script_basis", "mart_mapping", "mart_mapping_text", "field_mapping"}
-        or int(item.get("target_field_id") or 0) == field_id
-    ]
+    if "mapping_sources" in context:
+        context["mapping_sources"] = [
+            item for item in context.get("mapping_sources") or []
+            if item.get("source") not in {"script_basis", "mart_mapping", "mart_mapping_text", "field_mapping"}
+            or int(item.get("target_field_id") or 0) == field_id
+            or (item.get("source") == "field_mapping" and "target_field_id" not in item
+                and context["field_ids"] == [field_id])
+        ]
     basis = context.get("script_basis")
     if not basis:
         return
