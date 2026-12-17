@@ -682,8 +682,47 @@ def test_retrieval_averages_require_labels(env, monkeypatch, labelled):
         metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
         assert metrics["mrr"] == (1.0 if labelled else None)
         assert metrics["recall_at_5"] == metrics["recall_at_10"] == (1.0 if labelled else None)
+        assert metrics["top1_hit_rate"] == (1.0 if labelled else None)
         assert metrics["answer_correctness"] == 0.0
         assert metrics["evidence_keyword_coverage"] == 1.0
+
+
+def test_top1_hit_rate_distinguishes_rank_one_from_rank_two(env, monkeypatch):
+    async def answer(db, project_id, query, **kwargs):
+        log = RetrievalLog(
+            project_id=project_id,
+            query_text=query,
+            query_type=kwargs["retrieval_mode"],
+            filters_json={},
+            retrieval_strategy=kwargs["retrieval_mode"],
+            keyword_result_count=2,
+            vector_result_count=2,
+            final_result_count=2,
+            result_ids_json=[99, 1],
+            latency_ms=5,
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+        return {
+            "retrieval_log_id": log.id,
+            "answer": "命中排第二位的依据",
+            "citations": [{"knowledge_unit_id": 1, "quoted_content": "命中"}],
+            "unsupported_claims": [],
+            "open_questions": [],
+            "answer_status": "grounded",
+            "degraded_reason": None,
+            "execution_metadata": {"model_profile_id": kwargs.get("model_profile_id")},
+        }
+
+    with env() as db:
+        _profiles(db, count=1)
+        _, run = _seed_run(db, cases=[1], profile_id=None)
+        monkeypatch.setattr(rag_evaluator, "grounded_answer", answer)
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        assert metrics["recall_at_5"] == 1.0
+        assert metrics["mrr"] == 0.5
+        assert metrics["top1_hit_rate"] == 0.0
 
 
 @pytest.mark.parametrize("status", ["degraded", "needs_confirmation", "failed"])

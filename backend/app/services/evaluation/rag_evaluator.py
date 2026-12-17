@@ -180,6 +180,7 @@ async def run_evaluation(db, run):
             recall_5 = _recall(retrieved[:5], expected)
             recall_10 = _recall(retrieved[:10], expected)
             ranks = [index for index, item in enumerate(retrieved, 1) if item in expected]
+            top1_hit = 1.0 if expected and retrieved and retrieved[0] in expected else 0.0
             reciprocal_rank = 1 / min(ranks) if ranks else 0.0
             # C07: distinguish **retrieval quality** from **generation availability** and from
             # **answer quality**. A degraded answer (model unavailable) still has valid retrieval
@@ -312,6 +313,7 @@ async def run_evaluation(db, run):
                 "retrieval_labelled": bool(expected),
                 "recall_at_5": recall_5,
                 "recall_at_10": recall_10,
+                "top1_hit": top1_hit,
                 "reciprocal_rank": reciprocal_rank,
                 "source_hit": float(source_hit),
                 "table_hit": float(table_hit),
@@ -396,6 +398,7 @@ async def run_evaluation(db, run):
         },
         "recall_at_5": _average(labelled, "recall_at_5") if labelled else None,
         "recall_at_10": _average(labelled, "recall_at_10") if labelled else None,
+        "top1_hit_rate": _average(labelled, "top1_hit") if labelled else None,
         "mrr": _average(labelled, "reciprocal_rank") if labelled else None,
         "source_hit_rate": _average(metrics, "source_hit"),
         "table_hit_rate": _average(metrics, "table_hit"),

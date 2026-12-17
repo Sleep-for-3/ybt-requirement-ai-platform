@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import pytest
+
+from app.services.evaluation.business_accuracy import (
+    BusinessAccuracyError,
+    evaluate,
+    load_dataset,
+)
+
+
+def _case(case_id: str, category: str, project_key: str = "project-a") -> dict:
+    number = int("".join(character for character in case_id if character.isdigit()))
+    evidence_id = f"u-{number}"
+    return {
+        "case_id": case_id,
+        "project_key": project_key,
+        "category": category,
+        "query": f"问题 {case_id}",
+        "expected_evidence": [
+            {"evidence_id": evidence_id, "source_id": f"doc-{number}", "locator": "第1条"}
+        ],
+        "expected_answer_points": ["人工标注答案要点"],
+        "required_citations": [evidence_id],
+        "annotation": {"status": "draft"},
+    }
+
+
+def _dataset(label_status: str = "business_unverified", cases: list[dict] | None = None) -> dict:
+    annotation = {
+        "status": "accepted",
+        "case_author": "analyst-a",
+        "expected_author": "analyst-b",
+        "reviewer_id": "expert-c",
+        "reviewed_at": "2026-12-17",
+        "basis": "脱敏制度原文与字段字典",
+    }
+    if label_status != "business_verified":
+        annotation = {"status": "draft"}
+    if cases is None:
+        cases = [
+            {
+                **_case("C-001", "regulatory_clause"),
+                "expected_evidence": [
+                    {"evidence_id": "u-1", "source_id": "doc-1", "locator": "第4.2条"},
+                    {"evidence_id": "u-2", "source_id": "doc-1", "locator": "第4.3条"},
+                ],
+                "expected_answer_points": ["不含已核销", "按借据余额汇总"],
+                "required_citations": ["u-1"],
+            },
+            {
+                **_case("C-002", "field_definition"),
+                "expected_evidence": [
+                    {"evidence_id": "u-3", "source_id": "doc-2", "locator": "第2.1条"},
+                ],
+                "required_citations": ["u-3"],
+            },
+        ]
+    for case in cases:
+        case["annotation"] = dict(annotation)
+    return {
+        "schema": "business-accuracy-v1",
+        "dataset_version": "test-v1",
+        "label_status": label_status,
+        "source_materials": [
+            {"source_id": f"doc-{index}", "title": f"脱敏材料 {index}", "scope": "project"}
+            for index in range(1, 61)
+        ],
+        "cases": cases,
+    }
+
+
+def _verified_dataset() -> dict:
+    cases = []
+    for index in range(1, 61):
+        category = (
+            "regulatory_clause" if index <= 20
+            else "field_definition" if index <= 40
+            else "metric_definition"
+        )
+        project_key = "project-a" if index % 2 else "project-b"
+        cases.append(_case(f"V-{index:03d}", category, project_key))
+    return _dataset("business_verified", cases)
+
+
+def test_business_metrics_use_expected_evidence_and_manual_answer_labels():
+    cases, meta = load_dataset(_dataset())
+    report = evaluate(
+        cases,
+        {
+            "C-001": {
+                "status": "grounded",
+                "retrieved_evidence_ids": ["x-other", "u-2", "u-1"],
+                "citations": [{"evidence_id": "u-1", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {
+                    "reviewer_id": "expert-c",
+                    "reviewed_at": "2026-12-17",
+                    "basis": "逐条对照原文",
+                },
+            },
+            "C-002": {
+                "status": "grounded",
+                "retrieved_evidence_ids": ["u-3"],
+                "citations": [{"evidence_id": "u-3", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {
+                    "reviewer_id": "expert-c",
+                    "reviewed_at": "2026-12-17",
+                    "basis": "逐条对照原文",
+                },
+            },
+        },
+        meta=meta,
+    )
+    assert report["metrics"]["top5_recall"]["ratio"] == 1.0
+    assert report["metrics"]["top1_hit_rate"]["ratio"] == 0.5
+    assert report["metrics"]["citation_support_rate"]["ratio"] == 1.0
+    assert report["metrics"]["answer_correctness"]["ratio"] == 1.0
+    assert report["all_thresholds_passed"] is False
+
+
+def test_degraded_and_needs_confirmation_are_zero_for_answer_correctness():
+    cases, meta = load_dataset(_dataset())
+    report = evaluate(
+        cases,
+        {
+            "C-001": {
+                "status": "degraded",
+                "retrieved_evidence_ids": ["u-1"],
+                "citations": [{"evidence_id": "u-1", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {
+                    "reviewer_id": "expert-c",
+                    "reviewed_at": "2026-12-17",
+                    "basis": "不应因降级正文通过",
+                },
+            },
+            "C-002": {
+                "status": "needs_confirmation",
+                "retrieved_evidence_ids": ["u-3"],
+                "citations": [{"evidence_id": "u-3", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {
+                    "reviewer_id": "expert-c",
+                    "reviewed_at": "2026-12-17",
+                    "basis": "不应因待确认正文通过",
+                },
+            },
+        },
+        meta=meta,
+    )
+    assert report["metrics"]["top5_recall"]["ratio"] == 0.6667
+    assert report["metrics"]["answer_correctness"]["ratio"] == 0.0
+    assert report["status_counts"] == {"degraded": 1, "needs_confirmation": 1}
+
+
+def test_unverified_labels_cannot_pass_thresholds():
+    cases, meta = load_dataset(_dataset("business_unverified"))
+    report = evaluate(
+        cases,
+        {
+            "C-001": {
+                "status": "grounded",
+                "retrieved_evidence_ids": ["u-1"],
+                "citations": [{"evidence_id": "u-1", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {
+                    "reviewer_id": "expert-c",
+                    "reviewed_at": "2026-12-17",
+                    "basis": "测试",
+                },
+            },
+        },
+        meta=meta,
+    )
+    assert report["truth_level"] == "UNVERIFIED"
+    assert report["all_thresholds_passed"] is False
+
+
+def test_business_verified_requires_independent_annotation():
+    payload = _verified_dataset()
+    payload["cases"][0]["annotation"]["reviewer_id"] = "analyst-a"
+    with pytest.raises(BusinessAccuracyError, match="必须独立"):
+        load_dataset(payload)
+
+
+def test_business_verified_requires_minimum_60_cases_and_20_per_category():
+    payload = _dataset("business_verified")
+    with pytest.raises(BusinessAccuracyError, match="至少需要 60"):
+        load_dataset(payload)
+
+
+def test_evidence_source_must_be_registered():
+    payload = _dataset()
+    payload["cases"][0]["expected_evidence"][0]["source_id"] = "unregistered-doc"
+    with pytest.raises(BusinessAccuracyError, match="未登记 source_id"):
+        load_dataset(payload)
+
+
+def test_unknown_observation_case_is_rejected():
+    cases, meta = load_dataset(_dataset())
+    with pytest.raises(BusinessAccuracyError, match="数据集外 case_id"):
+        evaluate(
+            cases,
+            {"NOT-IN-DATASET": {"status": "grounded", "retrieved_evidence_ids": [], "citations": []}},
+            meta=meta,
+        )
+
+
+def test_category_metrics_keep_projects_and_types_separate():
+    payload = _dataset()
+    payload["cases"][1]["project_key"] = "project-b"
+    cases, meta = load_dataset(payload)
+    report = evaluate(
+        cases,
+        {
+            "C-001": {
+                "status": "grounded",
+                "retrieved_evidence_ids": ["u-1", "u-2"],
+                "citations": [{"evidence_id": "u-1", "supported": True}],
+                "answer_correct": True,
+                "answer_review": {"reviewer_id": "expert-c", "reviewed_at": "2026-12-17", "basis": "原文"},
+            },
+            "C-002": {
+                "status": "failed",
+                "retrieved_evidence_ids": [],
+                "citations": [],
+            },
+        },
+        meta=meta,
+    )
+    assert report["project_counts"] == {"project-a": 1, "project-b": 1}
+    assert report["category_metrics"]["regulatory_clause"]["metrics"]["answer_correctness"]["ratio"] == 1.0
+    assert report["category_metrics"]["field_definition"]["metrics"]["answer_correctness"]["ratio"] == 0.0
+    assert report["status_counts"] == {"failed": 1, "grounded": 1}
+    assert report["answer_scoring_coverage"]["ratio"] == 1.0
+    assert report["all_thresholds_passed"] is False
+
+
+def test_no_observed_samples_produce_dash_not_zero_or_full_score():
+    cases, meta = load_dataset(_dataset())
+    report = evaluate(cases, {}, meta=meta)
+    for metric in report["metrics"].values():
+        assert metric["ratio"] is None
+    assert report["answer_scoring_coverage"]["ratio"] is None
+    assert report["all_thresholds_passed"] is False
+
+
+def test_retrieval_only_baseline_scores_recall_not_answers():
+    cases, meta = load_dataset(_dataset())
+    report = evaluate(
+        cases,
+        {
+            "C-001": {
+                "status": "retrieval_only",
+                "retrieved_evidence_ids": ["u-1", "u-2"],
+                "citations": [],
+            },
+            "C-002": {
+                "status": "retrieval_only",
+                "retrieved_evidence_ids": ["u-3"],
+                "citations": [],
+            },
+        },
+        meta=meta,
+    )
+    assert report["metrics"]["top5_recall"]["ratio"] == 1.0
+    assert report["metrics"]["top1_hit_rate"]["ratio"] == 1.0
+    assert report["metrics"]["citation_support_rate"]["ratio"] is None
+    assert report["metrics"]["answer_correctness"]["ratio"] is None
+    assert report["answer_scoring_coverage"]["ratio"] is None
+    assert report["status_counts"] == {"retrieval_only": 2}
+    assert report["all_thresholds_passed"] is False
+
+
+def test_verified_full_run_can_pass_all_four_thresholds():
+    cases, meta = load_dataset(_verified_dataset())
+    observations = {}
+    for case in cases:
+        evidence_id = case.expected_evidence[0].evidence_id
+        observations[case.case_id] = {
+            "status": "grounded",
+            "retrieved_evidence_ids": [evidence_id],
+            "citations": [{"evidence_id": evidence_id, "supported": True}],
+            "answer_correct": True,
+            "answer_review": {
+                "reviewer_id": "expert-c",
+                "reviewed_at": "2026-12-17",
+                "basis": "逐条对照脱敏原文",
+            },
+        }
+    report = evaluate(cases, observations, meta=meta)
+    assert report["truth_level"] == "VERIFIED"
+    assert report["answer_scoring_coverage"]["ratio"] == 1.0
+    assert all(metric["ratio"] == 1.0 for metric in report["metrics"].values())
+    assert report["all_thresholds_passed"] is True

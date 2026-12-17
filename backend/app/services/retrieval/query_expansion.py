@@ -250,6 +250,7 @@ INTENT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("processing", ("加工", "取数逻辑", "处理逻辑", "转换规则", "加工规则", "怎么算")),
     ("scenario", ("业务口径", "场景", "产品场景")),
     ("lineage", ("来源系统", "血缘", "溯源", "来源表", "上游", "来自哪里", "来自哪个", "来自")),
+    ("field_definition", ("字段定义", "业务定义", "字段画像", "业务含义")),
     ("regulatory", ("监管口径", "监管定义", "口径原文", "监管")),
 )
 
@@ -258,6 +259,7 @@ INTENT_TYPES: dict[str, tuple[str, str | None]] = {
     "processing": ("technical_research", "处理逻辑"),
     "scenario": ("business_research", None),
     "lineage": ("technical_research", None),
+    "field_definition": ("field_explanation", "数据类别"),
     "regulatory": ("field_explanation", None),
 }
 
