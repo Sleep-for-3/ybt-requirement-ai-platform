@@ -33,6 +33,7 @@ type EvaluationRun = {
   summary_metrics_json?: Record<string, number | string | undefined> & {
     status_counts?: Record<string, number>;
     metric_notes?: Record<string, string>;
+    top1_hit_rate?: number | null;
     generation_coverage?: number | null;
     answer_coverage_denominator?: number | null;
     answer_correctness_denominator?: number | null;
@@ -187,6 +188,10 @@ export default function Page() {
           <div className="stat-card">
             <div className="stat-label">召回率（前 5 条）</div>
             <div className="stat-value">{formatRatio(metrics?.recall_at_5)}</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-label">首条命中率</div>
+            <div className="stat-value">{formatRatio(metrics?.top1_hit_rate)}</div>
           </div>
           <div className="stat-card">
             <div className="stat-label">召回率（前 10 条）</div>

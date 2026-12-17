@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>系统架构图总览</title>
+<style>
+  :root { --ink:#16232e; --sub:#5b6b7a; --line:#dfe6ee; --pine:#176b5f; --mist:#f4f7fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:32px 40px 80px; font-family:"Microsoft YaHei","Segoe UI",sans-serif; color:var(--ink); background:#fff; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  .meta { color:var(--sub); font-size:13px; margin-bottom:24px; }
+  nav { position:sticky; top:0; z-index:10; background:rgba(255,255,255,.96); padding:12px 0 14px; border-bottom:1px solid var(--line); margin-bottom:28px; display:flex; flex-wrap:wrap; gap:8px; }
+  nav a { text-decoration:none; font-size:12.5px; color:var(--pine); border:1px solid #cfe0da; background:#f3faf7; border-radius:999px; padding:5px 12px; }
+  nav a:hover { background:#e4f1ec; }
+  section { margin-bottom:56px; scroll-margin-top:80px; }
+  h2 { font-size:19px; margin:0 0 8px; padding-left:11px; border-left:4px solid var(--pine); }
+  .note { color:var(--sub); font-size:13px; margin:0 0 14px; padding-left:15px; }
+  img { width:100%; height:auto; display:block; border:1px solid var(--line); border-radius:12px; background:#fff; }
+  footer { color:var(--sub); font-size:12px; border-top:1px solid var(--line); padding-top:16px; }
+  code { background:var(--mist); padding:1px 5px; border-radius:4px; font-size:12px; }
+</style>
+</head>
+<body>
+<h1>一表通平台 · 系统架构图</h1>
+<div class="meta">10 张组件架构图 · 基于当前代码事实绘制 · 点击标题跳转，图片可另存</div>
+
+<nav>
+  <a href="#f1">1 部署拓扑</a>
+  <a href="#f2">2 后端分层</a>
+  <a href="#f3">3 需求生成主线</a>
+  <a href="#f4">4 AI 网关</a>
+  <a href="#f5">5 RAG 链路</a>
+  <a href="#f6">6 Agent 运行时</a>
+  <a href="#f7">7 数据血缘</a>
+  <a href="#f8">8 任务队列</a>
+  <a href="#f9">9 数据分层</a>
+  <a href="#f10">10 前端结构</a>
+</nav>
+
+<section id="f1">
+  <h2>1. 总体部署与容器拓扑</h2>
+  <p class="note">docker-compose.yml 生产拓扑；API / worker / beat 共用同一镜像与配置契约。</p>
+  <img src="01-总体部署与容器拓扑.png" alt="总体部署与容器拓扑">
+</section>
+
+<section id="f2">
+  <h2>2. 后端分层与横切能力</h2>
+  <p class="note">api 接入层 / services 服务层 / models 数据层 / core 横切能力。</p>
+  <img src="02-后端分层与横切能力.png" alt="后端分层与横切能力">
+</section>
+
+<section id="f3">
+  <h2>3. 需求文档生成主线</h2>
+  <p class="note">准备 → 生成 → 采用 / 快照 / 渲染 / UAT；AI 产物只到候选，转正必须人工采用。</p>
+  <img src="03-需求文档生成主线.png" alt="需求文档生成主线">
+</section>
+
+<section id="f4">
+  <h2>4. AI 运行时与模型网关</h2>
+  <p class="note">PromptRuntime 统一处理 Prompt 版本、外发分级与脱敏；业务只依赖 LLMService。</p>
+  <img src="04-AI运行时与模型网关.png" alt="AI 运行时与模型网关">
+</section>
+
+<section id="f5">
+  <h2>5. 知识库与 RAG 检索链路</h2>
+  <p class="note">写入走后台任务批处理；查询走混合检索 + 重排 + 引用校验。</p>
+  <img src="05-知识库与RAG检索链路.png" alt="知识库与 RAG 检索链路">
+</section>
+
+<section id="f6">
+  <h2>6. Agent 智能体运行时</h2>
+  <p class="note">受约束规划 + 逐步权限复核 + 只追加工具调用记录；18 个受控工具（11 查询分析 + 6 Skill 生成 + 1 历史案例）。</p>
+  <img src="06-Agent智能体运行时.png" alt="Agent 智能体运行时">
+</section>
+
+<section id="f7">
+  <h2>7. 数据血缘与影响分析</h2>
+  <p class="note">脚本入库 → 不可变血缘版本 → 路径解析 → 变更影响 → 需求与审核任务。</p>
+  <img src="07-数据血缘与影响分析.png" alt="数据血缘与影响分析">
+</section>
+
+<section id="f8">
+  <h2>8. 后台任务队列</h2>
+  <p class="note">事务内先落 BackgroundJob（outbox），再投递 broker；21 种已注册作业类型。</p>
+  <img src="08-后台任务队列.png" alt="后台任务队列">
+</section>
+
+<section id="f9">
+  <h2>9. 业务数据分层：源 → 集市 → 一表通</h2>
+  <p class="note">双层口径分别落在两个缝里；平台不发明目标字段。</p>
+  <img src="09-业务数据分层.png" alt="业务数据分层">
+</section>
+
+<section id="f10">
+  <h2>10. 前端应用结构</h2>
+  <p class="note">AppShell + 77 个路由页面 + 68 个组件 + lib 契约层。</p>
+  <img src="10-前端应用结构.png" alt="前端应用结构">
+</section>
+
+<footer>
+  文字说明见同目录上级的 <code>系统架构图.md</code>；重新生成执行 <code>node scripts/design/arch-figures/build.js</code>。
+</footer>
+</body>
+</html>
