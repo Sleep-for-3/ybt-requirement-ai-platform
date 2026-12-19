@@ -239,13 +239,14 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         "只列实际回答所缺的要点，不主动扩展用户未问的其他业务或其他可能取值；\n"
         "3. supported_claims 里每条结论也要带同样的编号标注；\n"
         "4. 证据不足以回答时，answer 直接说明缺什么，不要编造码值或条款；\n"
-        "5. 以本轮问题的适用范围判定是否完整。问题明确要求现行监管结论时，"
+        "5. 以本轮问题的适用范围判定是否完整。问题明确要求现行正式监管结论或正式监管规则时，"
         "缺少条文原文、分类口径或现行版本，必须在 cannot_answer_reason 写清楚缺什么；"
-        "若问题仅询问归档记录中的明确取值或已办结答复，且证据逐项覆盖，"
-        "则不能因为未说明其他业务、其他可选值或制度修订情况而判成无法完整回答。"
-        "能完整回答时 cannot_answer_reason 留空且 unsupported_claims 留空。\n"
+        "若问题仅询问归档记录中的明确取值或已办结答复，或询问业务场景口径、来源系统、来源表字段及加工处理逻辑等业务/技术沉淀记录，"
+        "且对应证据已逐项覆盖所问内容，则应在 answer 中如实写明来源性质（如演示草稿、需业务/技术确认），"
+        "将待确认事项写入 open_questions，而不要把用户未要求的“正式确认/终版监管规则”虚构为 unsupported_claims 或 cannot_answer_reason。"
+        "能完整回答所问范围时 cannot_answer_reason 留空且 unsupported_claims 留空。\n"
         "6. 严格遵守 provenance：source_category=business_material 或 technical_evidence 的内容只能作为参考，"
-        "不得改写成正式监管规则；机构建议、处理中意见和未定案口径必须明确标为建议或待确认。\n"
+        "不得改写成正式监管规则；机构建议、处理中意见和未定案/草稿口径在 answer 中必须明确标明其来源性质或待确认提示。\n"
         "7. 归档答疑应逐行区分问题、机构建议、牵头意见、反馈意见及流程状态，"
         "不能因整个文件标为regulatory_qa就把所有建议当定案。"
         "只有建议或仍处理中的行，必须注明提出者和未定案范围；"
@@ -728,9 +729,29 @@ def _evidence_conflicts(items, *, relevant_items=None, query=""):
         if len(rows) < 2:
             continue
         # 同一数据项的多份资料：优先比“码值集合”，集合不同才是口径冲突；
+        # 同一文档版本内的监管原始口径（全量枚举）与监管定义细化（局部问答子集）属于互补关系，
+        # 只要两者的码值集合存在包含关系（子集），不误判为冲突；
         # 没有码值的资料仍退化为比 hash/正文，但只在显式 conflict_key 且高权威时才这样比，
         # 避免把同一数据项的不同问答误判成冲突。
-        code_sets = {frozenset(_code_set(row.get("content"))) for row in rows if _code_set(row.get("content"))}
+        row_code_pairs = [
+            (row.get("document_version_id"), frozenset(_code_set(row.get("content"))))
+            for row in rows
+            if _code_set(row.get("content"))
+        ]
+        code_sets = {codes for _, codes in row_code_pairs}
+        has_code_conflict = False
+        if len(code_sets) > 1:
+            for index, (ver_a, codes_a) in enumerate(row_code_pairs):
+                for ver_b, codes_b in row_code_pairs[index + 1:]:
+                    if codes_a == codes_b:
+                        continue
+                    same_doc_version = ver_a is not None and ver_a == ver_b
+                    if same_doc_version and (codes_a <= codes_b or codes_b <= codes_a):
+                        continue
+                    has_code_conflict = True
+                    break
+                if has_code_conflict:
+                    break
         explicit = any((row.get("metadata_json") or {}).get("conflict_key") for row in rows)
         queried_name = any(
             match.group(1).strip() in query
@@ -745,7 +766,7 @@ def _evidence_conflicts(items, *, relevant_items=None, query=""):
                 continue
         high_authority = any(row.get("authority_rank", 0) >= 4 for row in rows)
         signatures = {row.get("content_hash") or str(row.get("content") or "") for row in rows}
-        conflict = (len(code_sets) > 1) or (explicit and high_authority and len(signatures) > 1)
+        conflict = has_code_conflict or (explicit and high_authority and len(signatures) > 1)
         if conflict:
             conflicts.append({"topic": key, "message": "多份资料对同一数据项的口径不一致，需要人工确认。",
                 "citation_ids": [f"knowledge-unit-{row['knowledge_unit_id']}" for row in rows]})

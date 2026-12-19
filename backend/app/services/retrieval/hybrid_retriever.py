@@ -144,8 +144,19 @@ class HybridRetriever:
         if retrieval_mode in {"keyword_only", "hybrid"} and tokens:
             # 按完整代码优先进入 BM25 候选池，避免通用口径词在截断前挤掉精确命中。
             # 小数表号在旧索引中拆成两个数字，只在读取原文后判定。
-            exact_codes = {code.lower() for code in query_field_codes | query_table_codes
-                           if "." not in code}
+            # 同时把显式大写下划线代码（如 LOAN_BAL / DUEBILL_NO）纳入精确候选优先，
+            # 避免大语料库中被通用口径词截断；最终排序加分仍只对项目已治理的 target_field_code 生效。
+            explicit_snake_codes = {
+                match.lower()
+                for match in re.findall(
+                    r"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])",
+                    query or "",
+                )
+            }
+            exact_codes = {
+                code.lower() for code in query_field_codes | query_table_codes
+                if "." not in code
+            } | explicit_snake_codes
             order = []
             if exact_codes:
                 code_hit = KnowledgeKeywordIndex.token.in_(sorted(exact_codes))
@@ -348,6 +359,29 @@ class HybridRetriever:
             )
             unit_by_id.update((unit.id, unit) for unit in missing_units)
         candidate_units = [unit_by_id[unit_id] for unit_id in ids if unit_id in unit_by_id]
+        if expansion_enabled and candidate_units:
+            # 监管制度与词表中的英文/下划线字段代码（如 LOAN_BAL、LOAN_STATUS、DUEBILL_NO）
+            # 不满足 [A-Z]\d{6} 形态，但已作为治理后的 target_field_code 存在候选单元中；
+            # 仅当问题以完整 ASCII 标识符边界显式提及这些已治理字段码时，才并入 query_field_codes，
+            # 既不新增 SQL 查询，也不放开未治理的任意 SQL 标识符实验开关。
+            known_candidate_codes = {
+                str(unit.target_field_code).strip().upper()
+                for unit in candidate_units
+                if unit.target_field_code
+                and len(str(unit.target_field_code).strip()) >= 3
+                and _visible(
+                    unit,
+                    project_id,
+                    project.bank_name,
+                    knowledge_types,
+                    scenario_id,
+                    historical,
+                )
+            }
+            if known_candidate_codes:
+                query_field_codes = query_field_codes | _content_identifier_matches(
+                    query, known_candidate_codes
+                )
         document_by_id = {
             document.id: document for document in self.db.scalars(
                 select(KnowledgeDocument).where(
@@ -423,6 +457,9 @@ class HybridRetriever:
                 if unit.knowledge_type == preferred_type and (
                     marker is None or marker in (unit.content or "")
                 ):
+                    intent_hit = True
+                    reasons.append(f"意图匹配（{intent}）")
+                elif intent in {"regulatory", "field_definition"} and unit.knowledge_type == "regulatory_policy":
                     intent_hit = True
                     reasons.append(f"意图匹配（{intent}）")
             rule_boost = (0.05 if reasons else 0.0) + (
