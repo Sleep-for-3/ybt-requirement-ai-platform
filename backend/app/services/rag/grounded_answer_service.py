@@ -1,10 +1,19 @@
 import json
+import logging
 import math
 import re
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from app.core.observability import (
+    build_log_event,
+    current_request_id,
+    observe_rag_stage,
+    record_llm_call,
+    record_rag_answer,
+)
 from app.core.settings import get_settings
 from app.models import KnowledgeDocumentVersion, Project
 from app.services.llm.prompt_runtime import (
@@ -115,11 +124,17 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             PermissionService(db, filters["principal"]).require_project_permission(
                 project_id, "knowledge.search")
     authorize()
+    pipeline_started = time.perf_counter()
+    stage_timings_ms: dict[str, float] = {}
+    t_plan = time.perf_counter()
     plan = await plan_query(
         db, project_id, query, filters.get("history"), settings,
         model_profile_id=filters.get("model_profile_id"))
+    stage_timings_ms["query_plan"] = round((time.perf_counter() - t_plan) * 1000.0, 2)
+    observe_rag_stage("query_plan", stage_timings_ms["query_plan"])
     authorize()
     reference_time = filters.get("historical_as_of") or datetime.now(timezone.utc)
+    t_retrieval = time.perf_counter()
     retrieval_log, items = HybridRetriever(db).search(
         project_id,
         query,
@@ -167,6 +182,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             item.get("regulatory_version") or item.get("internal_revision") or item.get("version"),
             pin_filters["pinned_versions"])]
     retrieval_items = list(items)
+    stage_timings_ms["retrieval"] = round((time.perf_counter() - t_retrieval) * 1000.0, 2)
+    observe_rag_stage("retrieval", stage_timings_ms["retrieval"])
     assembly = None
     if token_context or filters.get("evidence_roles"):
         items, assembly = assemble_context(
@@ -280,6 +297,7 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         if selected_profile_id is None
         else get_prompt_runtime(db, "regulatory_field_explanation",
                                 model_profile_id=selected_profile_id))
+    t_llm = time.perf_counter()
     try:
         model_input = prepare_model_input(
             runtime, prompt, [item["confidentiality_level"] for item in items],
@@ -295,11 +313,32 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             retrieval_log_id=retrieval_log.id,
             interactive=interactive,
         )
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "ok",
+            stage_timings_ms["llm_generate"],
+        )
     except LLMRuntimeError as exc:
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        observe_rag_stage("total", stage_timings_ms["total"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "degraded",
+            stage_timings_ms["llm_generate"],
+        )
+        record_rag_answer("degraded", "not_run")
         validate_citations(db, citations, **validation_options)
         authorize()
         if commit:
             db.commit()
+        degraded_meta = dict(getattr(exc, "execution_metadata", None) or {})
+        degraded_meta["stage_timings_ms"] = stage_timings_ms
         return _degraded_answer(
             citations,
             retrieval_log.id,
@@ -307,9 +346,20 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             items,
             conflicts,
             index_freshness,
-            getattr(exc, "execution_metadata", None),
+            degraded_meta,
         )
     except Exception as exc:
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        observe_rag_stage("total", stage_timings_ms["total"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "error",
+            stage_timings_ms["llm_generate"],
+        )
+        record_rag_answer("degraded", "not_run")
         validate_citations(db, citations, **validation_options)
         authorize()
         if commit:
@@ -319,6 +369,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             execution_kind="degraded",
             degraded_reason=getattr(exc, "error_type", type(exc).__name__),
         )
+        if isinstance(execution_metadata, dict):
+            execution_metadata = {**execution_metadata, "stage_timings_ms": stage_timings_ms}
         return {
             "answer": DEGRADED_ANSWER_TEXT, "confidence_level": "low", "citations": citations,
             "supported_claims": [], "unsupported_claims": [],
@@ -399,6 +451,7 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
     citation_support = None
     claim_support = None
     if get_settings().citation_support_check == "judge":
+        t_judge = time.perf_counter()
         # 只判定答案**实际引用**的知识单元：检索召回但从未被引用的证据与结论无关，
         # 不给它判定既正常也正确，不能反过来把整体降级（那是惩罚多召回）。
         citation_support = await check_citation_support(
@@ -421,6 +474,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             pinned_versions=filters.get("pinned_versions") or None,
         )
         claim_support = claim_support_summary(citation_support)
+        stage_timings_ms["citation_judge"] = round((time.perf_counter() - t_judge) * 1000.0, 2)
+        observe_rag_stage("citation_judge", stage_timings_ms["citation_judge"])
     validate_citations(db, citations, **validation_options)
     authorize()
     if commit:
@@ -455,6 +510,26 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         invalid_output=invalid_output,
         claim_support=claim_support,
         generated=base_confidence if answer_status == "grounded" else "low",
+    )
+    stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+    observe_rag_stage("total", stage_timings_ms["total"])
+    verification_status = (claim_support or {}).get("verification") or "not_run"
+    record_rag_answer(answer_status, verification_status)
+    if isinstance(execution_metadata, dict):
+        execution_metadata = {**execution_metadata, "stage_timings_ms": stage_timings_ms}
+    logging.getLogger("app.rag.trace").info(
+        json.dumps(
+            build_log_event(
+                "rag_pipeline_trace",
+                request_id=current_request_id(),
+                project_id=project_id,
+                duration_ms=stage_timings_ms["total"],
+                answer_status=answer_status,
+                verification_status=verification_status,
+                stage_timings_ms=stage_timings_ms,
+            ),
+            ensure_ascii=False,
+        )
     )
     result = {
         "answer": answer,
