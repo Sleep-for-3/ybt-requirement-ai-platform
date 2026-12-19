@@ -35,6 +35,14 @@ from app.services.mapping.generator_context import (
 )
 from app.services.mapping.mart_to_ybt_generator import generate_mart_to_ybt_draft
 from app.services.mapping.source_to_mart_generator import generate_source_to_mart_draft
+from app.services.task_queue.draft_generation_jobs import (
+    JOB_TYPE_MART_TO_YBT,
+    JOB_TYPE_SOURCE_TO_MART,
+    enqueue_draft_generation_job,
+    mart_to_ybt_draft_job_handler,
+    should_enqueue_draft_generation,
+    source_to_mart_draft_job_handler,
+)
 
 router = APIRouter(tags=["mapping rules"])
 
@@ -149,6 +157,7 @@ async def generate_source_to_mart_mapping_draft(
     mapping_id: int,
     principal: CurrentPrincipal,
     as_of: date | None = Query(default=None),
+    async_mode: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> SourceToMartMapping:
     mapping = _get_source_to_mart_or_404(db, mapping_id)
@@ -158,6 +167,17 @@ async def generate_source_to_mart_mapping_draft(
             db,
             principal,
         ).require_project_permission(mapping.project_id, "technical.edit")
+        if should_enqueue_draft_generation(async_mode):
+            ensure_double_layer_mapping_editable(db, "source_to_mart", mapping)
+            return enqueue_draft_generation_job(
+                db,
+                authorized_project,
+                principal,
+                job_type=JOB_TYPE_SOURCE_TO_MART,
+                mapping_id=mapping_id,
+                as_of=as_of,
+                handler=source_to_mart_draft_job_handler,
+            )
         return await generate_source_to_mart_draft(
             db,
             mapping_id,
@@ -293,6 +313,7 @@ async def generate_mart_to_ybt_mapping_draft(
     mapping_id: int,
     principal: CurrentPrincipal,
     as_of: date | None = Query(default=None),
+    async_mode: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> MartToYbtMapping:
     mapping = _get_mart_to_ybt_or_404(db, mapping_id)
@@ -302,6 +323,17 @@ async def generate_mart_to_ybt_mapping_draft(
             db,
             principal,
         ).require_project_permission(mapping.project_id, "technical.edit")
+        if should_enqueue_draft_generation(async_mode):
+            ensure_double_layer_mapping_editable(db, "mart_to_ybt", mapping)
+            return enqueue_draft_generation_job(
+                db,
+                authorized_project,
+                principal,
+                job_type=JOB_TYPE_MART_TO_YBT,
+                mapping_id=mapping_id,
+                as_of=as_of,
+                handler=mart_to_ybt_draft_job_handler,
+            )
         return await generate_mart_to_ybt_draft(
             db,
             mapping_id,
