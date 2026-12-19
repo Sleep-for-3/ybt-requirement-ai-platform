@@ -14,7 +14,16 @@ export * from "./types";
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000/api";
 const ACCESS_TOKEN_KEY = "ybt:access-token";
 const REFRESH_TOKEN_KEY = "ybt:refresh-token";
+const ACCESS_EXPIRES_AT_KEY = "ybt:access-expires-at";
+const AUTH_SYNC_CHANNEL = "ybt-auth-session";
+const AUTH_SYNC_STORAGE_KEY = "ybt:auth-sync-event";
+const DEFAULT_PROACTIVE_LEAD_MS = 20_000;
+const MAX_PROACTIVE_LEAD_MS = 60_000;
+const MIN_PROACTIVE_LEAD_MS = 5_000;
 let developmentRequestSequence = 0;
+let proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let authChannel: BroadcastChannel | null = null;
+let authSyncInitialized = false;
 
 /**
  * C01: 会话代次（session epoch）。
@@ -34,23 +43,177 @@ function currentSessionEpoch(): number {
 //   * writeTokens —— 同一身份内的**令牌轮换**（正常续期）：只条件更新令牌，不动身份代次。
 // 旧实现让续期也走 saveSession，于是续期成功后外层 `epoch === currentSessionEpoch()` 必然不相等，
 // 原请求永远不会被重放 —— 正常 401→refresh 200 之后仍然返回 401。
-export function saveSession(accessToken: string, refreshToken: string) {
+export function saveSession(accessToken: string, refreshToken: string, expiresInSeconds?: number) {
   sessionEpoch += 1;
   refreshInFlight = null;
-  writeTokens(accessToken, refreshToken);
+  ensureAuthSyncListeners();
+  writeTokens(accessToken, refreshToken, expiresInSeconds);
 }
 
-function writeTokens(accessToken: string, refreshToken: string) {
+function parseJwtExpiryMs(token: string): number | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const decoded =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    const payload = JSON.parse(decoded) as { exp?: unknown };
+    return typeof payload?.exp === "number" && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveExpiresAtMs(accessToken: string, expiresInSeconds?: number): number | null {
+  if (typeof expiresInSeconds === "number" && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0) {
+    return Date.now() + Math.floor(expiresInSeconds * 1000);
+  }
+  return parseJwtExpiryMs(accessToken);
+}
+
+function proactiveLeadMs(expiresInSeconds?: number): number {
+  if (typeof expiresInSeconds === "number" && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0) {
+    const quarter = Math.floor(expiresInSeconds * 1000 * 0.25);
+    return Math.min(MAX_PROACTIVE_LEAD_MS, Math.max(MIN_PROACTIVE_LEAD_MS, quarter));
+  }
+  return DEFAULT_PROACTIVE_LEAD_MS;
+}
+
+function readAccessExpiresAtMs(): number | null {
+  if (typeof window === "undefined") return null;
+  const raw = sessionStorage.getItem(ACCESS_EXPIRES_AT_KEY);
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const token = sessionStorage.getItem(ACCESS_TOKEN_KEY);
+  return token ? parseJwtExpiryMs(token) : null;
+}
+
+function clearProactiveRefreshTimer() {
+  if (proactiveRefreshTimer !== null) {
+    clearTimeout(proactiveRefreshTimer);
+    proactiveRefreshTimer = null;
+  }
+}
+
+function scheduleProactiveRefresh(expiresAtMs: number | null, expiresInSeconds?: number) {
+  clearProactiveRefreshTimer();
+  if (typeof window === "undefined" || expiresAtMs === null) return;
+  const lead = proactiveLeadMs(expiresInSeconds);
+  const delayMs = Math.max(0, expiresAtMs - Date.now() - lead);
+  const scheduledEpoch = sessionEpoch;
+  const timer = setTimeout(() => {
+    proactiveRefreshTimer = null;
+    if (scheduledEpoch !== sessionEpoch || !readRefreshToken()) return;
+    void refreshSession();
+  }, delayMs);
+  if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
+  }
+  proactiveRefreshTimer = timer;
+}
+
+type AuthSyncMessage =
+  | {
+      type: "tokens_refreshed";
+      prevRefreshToken: string;
+      accessToken: string;
+      refreshToken: string;
+      expiresAtMs: number | null;
+      expiresInSeconds?: number;
+    }
+  | {
+      type: "session_logged_out";
+      prevRefreshToken: string;
+    };
+
+function applyCrossTabAuthSync(message: AuthSyncMessage | null | undefined) {
+  if (!message || typeof window === "undefined") return;
+  const currentRefresh = readRefreshToken();
+  if (!currentRefresh || currentRefresh !== message.prevRefreshToken) return;
+  if (message.type === "tokens_refreshed") {
+    writeTokens(message.accessToken, message.refreshToken, message.expiresInSeconds, message.expiresAtMs);
+  } else if (message.type === "session_logged_out") {
+    clearSession();
+  }
+}
+
+function broadcastAuthSync(message: AuthSyncMessage) {
+  if (typeof window === "undefined") return;
+  try {
+    ensureAuthSyncListeners();
+    authChannel?.postMessage(message);
+  } catch {
+    // 跨标签页通道不可用时忽略，不影响当前标签页。
+  }
+  try {
+    if (typeof window.localStorage !== "undefined") {
+      window.localStorage.setItem(AUTH_SYNC_STORAGE_KEY, JSON.stringify({ ...message, ts: Date.now() }));
+      window.localStorage.removeItem(AUTH_SYNC_STORAGE_KEY);
+    }
+  } catch {
+    // 无 localStorage 或隐私模式限制时静默降级。
+  }
+}
+
+function ensureAuthSyncListeners() {
+  if (authSyncInitialized || typeof window === "undefined") return;
+  authSyncInitialized = true;
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      authChannel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+      const refAware = authChannel as BroadcastChannel & { unref?: () => void };
+      refAware.unref?.();
+      authChannel.onmessage = (event: MessageEvent<AuthSyncMessage>) => {
+        applyCrossTabAuthSync(event?.data);
+      };
+    } catch {
+      authChannel = null;
+    }
+  }
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (event: StorageEvent) => {
+      if (event.key !== AUTH_SYNC_STORAGE_KEY || !event.newValue) return;
+      try {
+        applyCrossTabAuthSync(JSON.parse(event.newValue) as AuthSyncMessage);
+      } catch {
+        // 忽略格式异常的跨标签页事件。
+      }
+    });
+  }
+}
+
+function writeTokens(
+  accessToken: string,
+  refreshToken: string,
+  expiresInSeconds?: number,
+  explicitExpiresAtMs?: number | null
+) {
   sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
   sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  const expiresAtMs =
+    explicitExpiresAtMs !== undefined ? explicitExpiresAtMs : resolveExpiresAtMs(accessToken, expiresInSeconds);
+  if (expiresAtMs !== null) {
+    sessionStorage.setItem(ACCESS_EXPIRES_AT_KEY, String(expiresAtMs));
+    scheduleProactiveRefresh(expiresAtMs, expiresInSeconds);
+  } else {
+    sessionStorage.removeItem(ACCESS_EXPIRES_AT_KEY);
+    clearProactiveRefreshTimer();
+  }
 }
 
 export function clearSession() {
   sessionEpoch += 1;
   // C01: 退出/失效必须同时作废仍在飞行的续期，否则旧续期晚到会重新写回旧账号令牌。
   refreshInFlight = null;
+  clearProactiveRefreshTimer();
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  sessionStorage.removeItem(ACCESS_EXPIRES_AT_KEY);
   clearQueryCache();
 }
 export function hasSession() {
@@ -90,13 +253,26 @@ async function performSessionRefresh(identityEpoch: number, refreshToken: string
       body: JSON.stringify({ refresh_token: refreshToken })
     });
     if (!response.ok) return false;
-    const session = (await response.json()) as { access_token?: string; refresh_token?: string };
+    const session = (await response.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
     if (!session?.access_token || !session?.refresh_token) return false;
     // C01 核心：晚到的续期响应不得覆盖已切换/已退出的新会话。
     if (identityEpoch !== sessionEpoch) return false;
     if (readRefreshToken() !== refreshToken) return false;
     // R01: 同一身份内的令牌轮换 —— 不改变身份代次，续期成功后原请求仍可重放。
-    writeTokens(session.access_token, session.refresh_token);
+    const expiresAtMs = resolveExpiresAtMs(session.access_token, session.expires_in);
+    writeTokens(session.access_token, session.refresh_token, session.expires_in, expiresAtMs);
+    broadcastAuthSync({
+      type: "tokens_refreshed",
+      prevRefreshToken: refreshToken,
+      accessToken: session.access_token,
+      refreshToken: session.refresh_token,
+      expiresAtMs,
+      expiresInSeconds: session.expires_in,
+    });
     return true;
   } catch {
     return false;
@@ -130,6 +306,9 @@ export async function refreshSession(): Promise<boolean> {
 export async function logoutSession(): Promise<void> {
   const refreshToken = readRefreshToken();
   clearSession();
+  if (refreshToken) {
+    broadcastAuthSync({ type: "session_logged_out", prevRefreshToken: refreshToken });
+  }
   if (!refreshToken) return;
   try {
     await fetch(`${API_BASE}/auth/logout`, {
@@ -142,15 +321,34 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+function isProactiveRefreshPath(path: string): boolean {
+  return path !== "/auth/login" && path !== "/auth/refresh" && path !== "/auth/logout";
+}
+
+function shouldProactivelyRefresh(nowMs: number = Date.now()): boolean {
+  if (typeof window === "undefined") return false;
+  if (!readRefreshToken()) return false;
+  const expiresAtMs = readAccessExpiresAtMs();
+  if (expiresAtMs === null) return false;
+  return expiresAtMs - nowMs <= DEFAULT_PROACTIVE_LEAD_MS;
+}
+
 /**
- * 访问令牌默认只有 15 分钟，而一次真实模型生成可能耗时数分钟。401 说明会话刚过期，
- * 此时先静默续期并重放一次原请求，避免用户在长耗时业务操作中途被打回登录页。
- * 续期失败（无刷新令牌或已被吊销）时保留原有“清会话 + 跳登录”行为。
+ * 访问令牌默认只有 15 分钟，而一次真实模型生成可能耗时数分钟。
+ * P1-7：请求发出前若令牌即将到期，主动静默续期并广播给同源其他标签页，避免出现 401；
+ * 若仍遇到 401（例如系统时钟偏差或服务端提前失效），继续走原有静默续期并重放一次的兜底逻辑。
  */
 async function fetchWithSessionRetry(path: string, buildInit: () => RequestInit, allowRefresh = true): Promise<Response> {
+  ensureAuthSyncListeners();
   const timeoutMs = requestTimeoutMs(path);
   // C01: 本次请求所属的会话代次。重放与 401 处理都不得跨代。
   const epoch = currentSessionEpoch();
+  if (allowRefresh && isProactiveRefreshPath(path) && shouldProactivelyRefresh()) {
+    await refreshSession();
+    if (epoch !== currentSessionEpoch()) {
+      return fetchWithTimeout(`${API_BASE}${path}`, buildInit(), timeoutMs);
+    }
+  }
   const response = await fetchWithTimeout(`${API_BASE}${path}`, buildInit(), timeoutMs);
   if (allowRefresh && shouldRefreshSession(path, response, Boolean(readRefreshToken()))) {
     // R01: 旧身份（A）发起的请求晚到 401 时，绝不能为此启动新会话（B）的续期。

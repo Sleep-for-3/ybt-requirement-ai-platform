@@ -24,11 +24,11 @@ export default function LoginPage() {
     setBusy(true);
     setMessage("");
     try {
-      const session = await apiPost<{ access_token: string; refresh_token: string }>("/auth/login", {
+      const session = await apiPost<{ access_token: string; refresh_token: string; expires_in?: number }>("/auth/login", {
         username: form.get("username"),
         password: form.get("password")
       });
-      saveSession(session.access_token, session.refresh_token);
+      saveSession(session.access_token, session.refresh_token, session.expires_in);
       router.replace("/projects");
     } catch (error) {
       setMessage(loginErrorMessage(error));
