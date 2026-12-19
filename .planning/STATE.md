@@ -2,11 +2,11 @@
 gsd_state_version: 1.0
 milestone: v2.1
 milestone_name: Business Answer Accuracy & Release Readiness
-current_phase: "phase-3-observability-and-capacity"
-current_phase_name: stability-observability-and-capacity
+current_phase: "phase-4-release-readiness"
+current_phase_name: release-readiness-and-agent-architecture
 status: in-progress
-stopped_at: "2026-12-20 阶段 0、1、2 全部完成验收（阶段 2 完成 P1-6 四个 generate-draft 异步 202 + 前端轮询、P1-7 到期前主动续期与跨标签页同步、P1-4 conftest PG16 支持与 CI PG16 作业且本地真实 PG16 15/15 通过、P0-3 全量 10 类角色×机构权限矩阵门禁、agent/runtime_helpers 纯函数模块化拆分），进入阶段 3 稳定性/可观测性/容量验证"
-last_updated: "2026-12-20T00:25:00+08:00"
+stopped_at: "2026-12-20 阶段 0、1、2、3 全部完成验收（阶段 3 完成 Prometheus 直方图与 RAG 5 阶段耗时 Trace、LLM/Milvus/Redis 三类故障注入回归测试 4/4 通过、P0-2 并发压测脚本与真实 PG16+Milvus+BGE 实测基线、Prometheus 告警规则与 Runbook），进入阶段 4 上线准备度演练与阶段 5 Agent 架构 ADR"
+last_updated: "2026-12-20T00:35:00+08:00"
 last_activity: 2026-12-20
 last_activity_desc: >-
   实际分支 codex/nightly-20261214-2330。

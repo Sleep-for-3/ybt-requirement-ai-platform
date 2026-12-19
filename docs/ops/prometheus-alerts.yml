@@ -1,0 +1,65 @@
+groups:
+  - name: ybt-ai-platform-sla
+    interval: 30s
+    rules:
+      - alert: YbtHighHttp5xxRate
+        expr: |
+          sum(rate(ybt_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(ybt_http_requests_total[5m])), 1e-6) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+          service: ybt-backend
+        annotations:
+          summary: "一表通平台 HTTP 5xx 错误率超过 2%"
+          description: "近 5 分钟 5xx 错误率为 {{ $value | humanizePercentage }}，请检查后端日志与依赖健康状态。"
+
+      - alert: YbtHighSearchP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(ybt_http_request_duration_seconds_bucket{route=~".*hybrid-search.*"}[5m]))
+          ) > 3.0
+        for: 5m
+        labels:
+          severity: warning
+          service: ybt-backend
+        annotations:
+          summary: "混合检索接口 P95 延迟超过 3 秒"
+          description: "当前混合检索 P95 为 {{ $value }}s，请检查 Milvus、Embedding 服务与 PG 索引。"
+
+      - alert: YbtHighLlmDegradationRate
+        expr: |
+          sum(rate(ybt_llm_calls_total{outcome=~"degraded|error"}[5m]))
+          / clamp_min(sum(rate(ybt_llm_calls_total[5m])), 1e-6) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: ybt-llm
+        annotations:
+          summary: "模型调用降级/失败率超过 5%"
+          description: "近 5 分钟 LLM 异常比例为 {{ $value | humanizePercentage }}，问答已进入降级保护且不计入已验证通过分母。"
+
+      - alert: YbtBackgroundJobQueueBacklog
+        expr: ybt_background_jobs_queue_depth > 50
+        for: 10m
+        labels:
+          severity: warning
+          service: ybt-worker
+        annotations:
+          summary: "后台异步任务队列积压超过 50 条"
+          description: "当前 queued+running 任务深度为 {{ $value }}，请检查 Celery Worker 进程、Redis Broker 与 LLM 限流。"
+
+      - alert: YbtCitationJudgeStageSlow
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(ybt_rag_stage_duration_seconds_bucket{stage="citation_judge"}[10m]))
+          ) > 30.0
+        for: 10m
+        labels:
+          severity: warning
+          service: ybt-rag
+        annotations:
+          summary: "引用支撑裁判阶段 P95 耗时超过 30 秒"
+          description: "当前 citation_judge 阶段 P95 为 {{ $value }}s，请检查模型网关吞吐与上下文窗口配置。"
