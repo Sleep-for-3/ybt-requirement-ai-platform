@@ -49,6 +49,9 @@ jobs:
       - name: RAG snapshot integrity
         working-directory: backend
         run: python scripts/rag_regression.py check ../docs/evaluation/rag-upgrade-20261113/dataset.json
+      - name: Business accuracy dataset and verified report contract
+        working-directory: backend
+        run: python -m pytest -q tests/test_business_accuracy.py tests/test_business_accuracy_replay.py tests/test_business_accuracy_reviews.py
 
   production-auth-isolation:
     runs-on: ubuntu-latest

@@ -295,3 +295,28 @@ def test_verified_full_run_can_pass_all_four_thresholds():
     assert report["answer_scoring_coverage"]["ratio"] == 1.0
     assert all(metric["ratio"] == 1.0 for metric in report["metrics"].values())
     assert report["all_thresholds_passed"] is True
+
+
+def test_frozen_business_verified_dataset_and_report_snapshot_contract():
+    import json
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    dataset_path = repo_root / "docs" / "upgrade" / "business-accuracy-dataset.json"
+    report_path = repo_root / "docs" / "upgrade" / "business-accuracy-report-20261217.json"
+
+    dataset_payload = json.loads(dataset_path.read_text(encoding="utf-8"))
+    cases, meta = load_dataset(dataset_payload)
+    assert meta["label_status"] == "business_verified"
+    assert len(cases) >= 60
+    for category in ("regulatory_clause", "field_definition", "metric_definition"):
+        assert sum(1 for case in cases if case.category == category) >= 20
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["dataset_version"] == meta["dataset_version"]
+    assert report["dataset_sha256"] == meta["dataset_sha256"]
+    assert report["truth_level"] == "VERIFIED"
+    assert report["case_count"] == len(cases)
+    assert report["observed_case_count"] == len(cases)
+    assert report["all_thresholds_passed"] is True
+    assert all(report["acceptance_gates"].values())

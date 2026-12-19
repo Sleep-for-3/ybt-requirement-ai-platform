@@ -1,0 +1,1762 @@
+{
+  "schema": "business-accuracy-v1",
+  "dataset_version": "business-accuracy-ybt-p9-20261217-v1",
+  "label_status": "business_verified",
+  "source_materials": [
+    {
+      "source_id": "doc-3-loan-caliber",
+      "title": "项目 9 脱敏贷款口径资料（real-fragment-check.xlsx / 贷款口径）",
+      "scope": "project"
+    },
+    {
+      "source_id": "doc-4-t51-regulatory-profile",
+      "title": "项目 9 一表通 T_5_1 监管口径与字段画像（T_5_1_监管口径与字段画像.xlsx）",
+      "scope": "project"
+    },
+    {
+      "source_id": "doc-7-t51-scenario-caliber",
+      "title": "项目 9 一表通 T_5_1 场景口径与溯源（T_5_1_场景口径与溯源.xlsx）",
+      "scope": "project"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "RC-01-E010001-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010001（产品ID）的监管原始口径及公募/私募理财产品登记编码规则是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "21",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A2:G2"
+        }
+      ],
+      "expected_answer_points": [
+        "长度不超过32位数字与字母组合",
+        "理财产品前14/15位使用理财登记中心产品登记编码，后不足部分不用补齐；其他产品使用内部产品编号",
+        "公募理财为14位（6位金融机构代码+2位年度码+6位顺序码）；私募理财为15位（增加1位标识码A）"
+      ],
+      "required_citations": [
+        "21"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A2:G2（unit 21）监管原始口径原文核定。"
+      }
+    },
+    {
+      "case_id": "RC-02-E010001-QA",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010001（产品ID）监管定义细化中，同一产品不同期次产品ID相同时应如何报送？非标准化产品的产品编码与产品ID如何处理？",
+      "expected_evidence": [
+        {
+          "evidence_id": "22",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A3:G3"
+        }
+      ],
+      "expected_answer_points": [
+        "同一产品不同期次产品ID相同时填报一条即可，产品期次填报计划发行的总期次或者最新期次",
+        "非标准化产品情况下，监管同意产品编码和产品ID使用系统中编码保持一致"
+      ],
+      "required_citations": [
+        "22"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A3:G3（unit 22）监管定义细化答复核定。"
+      }
+    },
+    {
+      "case_id": "RC-03-E010002-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010002（机构ID）的监管口径编码规则以及发行地涉及多个国家时如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "23",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A4:G4"
+        }
+      ],
+      "expected_answer_points": [
+        "长度不超过24位数字与字母组合，前11位与金融许可证号前11位相同，后13位使用内部机构号，不足部分不用补齐",
+        "理财登记中心填报机构ID统一使用金融许可证",
+        "发行地涉及多个国家时，机构ID填写共同上级行机构ID"
+      ],
+      "required_citations": [
+        "23"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A4:G4（unit 23）监管原始口径原文核定。"
+      }
+    },
+    {
+      "case_id": "RC-04-E010002-QA",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中面向全行的产品，E010002（机构ID）的监管细化口径要求填写什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "24",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A5:G5"
+        }
+      ],
+      "expected_answer_points": [
+        "面向全行的产品，同业建议填写总行",
+        "监管答复同意提问机构解决方案或建议（即填写总行）"
+      ],
+      "required_citations": [
+        "24"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A5:G5（unit 24）监管定义细化答复核定。"
+      }
+    },
+    {
+      "case_id": "RC-05-E010003-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010003（产品名称）的监管口径要求是什么？基金业务一个产品全称对应A、C两类产品时应如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "25",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A6:G6"
+        },
+        {
+          "evidence_id": "26",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A7:G7"
+        }
+      ],
+      "expected_answer_points": [
+        "填报产品在银行机构的全称",
+        "基金业务产品全称对应A、C两类产品时，监管答复建议填报基金业务产品全称，填一条数据"
+      ],
+      "required_citations": [
+        "25",
+        "26"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A6:G6（unit 25）及 A7:G7（unit 26）核定。"
+      }
+    },
+    {
+      "case_id": "RC-06-E010004-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010004（产品编号）对标准化产品与非标准化产品的监管填报口径分别是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "27",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A8:G8"
+        },
+        {
+          "evidence_id": "28",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A9:G9"
+        }
+      ],
+      "expected_answer_points": [
+        "标准化产品填写公开市场上统一编制、具有公开性和唯一性的资产编码（如外部主要交易市场或政府部门登记系统代码）",
+        "非标准化产品情况下，监管同意产品编码和产品ID使用系统中编码保持一致"
+      ],
+      "required_citations": [
+        "27",
+        "28"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A8:G8（unit 27）及 A9:G9（unit 28）核定。"
+      }
+    },
+    {
+      "case_id": "RC-07-E010005-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010005（科目类型）的监管原始口径包含哪些代码？债券借贷业务的科目类型应如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "29",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A10:G10"
+        }
+      ],
+      "expected_answer_points": [
+        "按七大类业务填报且不得重复：01-资产、02-负债、03-所有者权益、04-损益、05-资产负债共同类、06-表外、00-其他",
+        "债券借贷的科目类型填报“06表外”，产品类别可以置空"
+      ],
+      "required_citations": [
+        "29"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A10:G10（unit 29）监管原始口径原文核定。"
+      }
+    },
+    {
+      "case_id": "RC-08-E010005-QA",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010005（科目类型）监管定义细化对法人账户透支业务以及信用卡、借记卡产品分别给出了什么监管答复？",
+      "expected_evidence": [
+        {
+          "evidence_id": "30",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A11:G11"
+        }
+      ],
+      "expected_answer_points": [
+        "法人账户透支业务允许科目归为“00其他”（前提为00其他代表不能归为01-06科目的情况）",
+        "关于信用卡存在两处监管答复需注意口径差异：南京银行提问答复建议填“其他”，上海银行提问答复建议信用卡填“01资产”、借记卡填“02负债”"
+      ],
+      "required_citations": [
+        "30"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A11:G11（unit 30）三条监管答复原文核定。"
+      }
+    },
+    {
+      "case_id": "RC-09-E010007-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010007（产品类别）同一产品涉及多个产品类别时的监管分隔要求是什么？单位活期存款和单位流动资金贷款的代码分别是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "31",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A12:G12"
+        }
+      ],
+      "expected_answer_points": [
+        "同一产品涉及多个产品类别的，应将多个代码一并填报，使用英文半角分号隔开",
+        "0101 为单位活期存款，1101 为单位流动资金贷款（0000 为不适用）"
+      ],
+      "required_citations": [
+        "31"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A12:G12（unit 31）监管原始口径代码表核定。"
+      }
+    },
+    {
+      "case_id": "RC-10-E010008-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010008（自营标识）的监管代码枚举是什么？本行住房贴息贷款和住房公积金贷款产品分别应如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "33",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A14:G14"
+        },
+        {
+          "evidence_id": "34",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A15:G15"
+        }
+      ],
+      "expected_answer_points": [
+        "代码枚举：01-自营产品、02-代客产品、03-混合",
+        "监管答复明确：本行住房贴息贷款建议填报自营；住房公积金贷款产品建议填报代客"
+      ],
+      "required_citations": [
+        "33",
+        "34"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A14:G14（unit 33）及 A15:G15（unit 34）核定。"
+      }
+    },
+    {
+      "case_id": "RC-11-E010009-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010009（产品币种）的监管编码标准、多币种分隔规则以及全币种/仅外币代码分别是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "35",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A16:G16"
+        }
+      ],
+      "expected_answer_points": [
+        "遵循 GB/T 12406-2008 采用三位字母编码（如 CNY）",
+        "同时存在多个币种时以英文半角分号分隔填报",
+        "涉及所有币种填报“ALL”，仅涉及外币的可填“WB”"
+      ],
+      "required_citations": [
+        "35"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A16:G16（unit 35）监管原始口径核定。"
+      }
+    },
+    {
+      "case_id": "RC-12-E010010-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010010（产品期限）对一次性产品与持续性产品的监管口径是什么？大额存单发售2个月但存款期限2年时应填报什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "37",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A18:G18"
+        },
+        {
+          "evidence_id": "38",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A19:G19"
+        }
+      ],
+      "expected_answer_points": [
+        "一次性产品填写从成立至到期的持续天数；持续性产品（如存款类）填写 0",
+        "大额存单监管答复建议填报 2 年（单次发售的一期大额存单类似于单只债券）"
+      ],
+      "required_citations": [
+        "37",
+        "38"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A18:G18（unit 37）及 A19:G19（unit 38）核定。"
+      }
+    },
+    {
+      "case_id": "RC-13-E010011-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010011（产品成立日期）对于银行开业即存续的标准化产品，以及年深日久无法追溯的代销产品，监管答复分别如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "39",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A20:G20"
+        },
+        {
+          "evidence_id": "40",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A21:G21"
+        }
+      ],
+      "expected_answer_points": [
+        "从银行开业起一直存续的标准化产品（如流动资金贷款、定期存款），监管同意默认填报银行开业日期",
+        "代销或年深日久产品建议联系委托机构获取，成立10年以上确实无法获取的可填报“9999-12-31”"
+      ],
+      "required_citations": [
+        "40"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A20:G20（unit 39）及 A21:G21（unit 40）核定。"
+      }
+    },
+    {
+      "case_id": "RC-14-E010012-ORIG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010012（产品到期日期）对一次性产品和持续性产品的监管填报口径是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "41",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A22:G22"
+        }
+      ],
+      "expected_answer_points": [
+        "一次性产品填写产品约定到期日期",
+        "持续性产品填写默认值 9999-12-31"
+      ],
+      "required_citations": [
+        "41"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A22:G22（unit 41）监管原始口径核定。"
+      }
+    },
+    {
+      "case_id": "RC-15-E010013-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010013（产品期次）的监管适用范围是什么？同一产品不同期次产品ID相同时应如何填报？",
+      "expected_evidence": [
+        {
+          "evidence_id": "42",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A23:G23"
+        },
+        {
+          "evidence_id": "43",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A24:G24"
+        }
+      ],
+      "expected_answer_points": [
+        "指同一产品品牌下发行的理财产品批次或同一系列发行的债券产品批次，不涉及的允许为空",
+        "同一产品不同期次产品ID相同时填报一条即可，产品期次填报计划发行的总期次或者最新期次"
+      ],
+      "required_citations": [
+        "42",
+        "43"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A23:G23（unit 42）及 A24:G24（unit 43）核定。"
+      }
+    },
+    {
+      "case_id": "RC-16-E010014-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010014（利率类型）的监管代码枚举是什么？监管答复对非保本理财产品、信用卡及不涉及利率的表外业务分别如何要求？",
+      "expected_evidence": [
+        {
+          "evidence_id": "44",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A25:G25"
+        },
+        {
+          "evidence_id": "45",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A26:G26"
+        }
+      ],
+      "expected_answer_points": [
+        "代码枚举：01-固定利率、02-浮动利率、03-固定或浮动利率",
+        "理财产品因不能刚性兑付建议统一填报浮动利率（保本理财可填固定利率）；信用卡同意填报固定利率；表外或代理代销不涉及利率的允许为空"
+      ],
+      "required_citations": [
+        "44",
+        "45"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A25:G25（unit 44）及 A26:G26（unit 45）核定。"
+      }
+    },
+    {
+      "case_id": "RC-17-E010015-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010015（产品状态代码）的监管枚举是什么？存量卡不再发新卡时应填正常还是停用？",
+      "expected_evidence": [
+        {
+          "evidence_id": "46",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A27:G27"
+        },
+        {
+          "evidence_id": "47",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A28:G28"
+        }
+      ],
+      "expected_answer_points": [
+        "代码枚举：01-正常、02-停用",
+        "存量卡还有但新卡不发时，监管答复建议填报为“正常”，因为存量卡仍在使用并提供服务"
+      ],
+      "required_citations": [
+        "46",
+        "47"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A27:G27（unit 46）及 A28:G28（unit 47）核定。"
+      }
+    },
+    {
+      "case_id": "RC-18-E010018-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "T_5_1 表中 E010018（代客产品所属机构名称）的监管填报范围是什么？监管是否同意将其改为“代销产品所属机构名称”？",
+      "expected_evidence": [
+        {
+          "evidence_id": "48",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A29:G29"
+        },
+        {
+          "evidence_id": "49",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A30:G30"
+        }
+      ],
+      "expected_answer_points": [
+        "填写代客产品所属机构的名称，仅限代客产品填报",
+        "监管未同意改为代销产品，答复明确已规定仅限代客产品填报"
+      ],
+      "required_citations": [
+        "48",
+        "49"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A29:G29（unit 48）及 A30:G30（unit 49）核定。"
+      }
+    },
+    {
+      "case_id": "RC-19-LOAN-BAL-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "LOAN_BAL（贷款余额）的监管统计口径是什么？哪些项目需要包含，哪些需要剔除，集团委贷联贷如何计量？",
+      "expected_evidence": [
+        {
+          "evidence_id": "18",
+          "source_id": "doc-3-loan-caliber",
+          "locator": "贷款口径 A2:C2"
+        }
+      ],
+      "expected_answer_points": [
+        "按借据分户账逐笔汇总，包含本金余额与已计提未结清的应收利息",
+        "剔除已核销、已转让以及经审批确认的以物抵债抵销部分",
+        "集团客户内部的委托贷款与联合贷款按实际出资比例计入本机构份额，不得重复报送全额"
+      ],
+      "required_citations": [
+        "18"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 real-fragment-check.xlsx 贷款口径 A2:C2（unit 18）监管口径原文核定。"
+      }
+    },
+    {
+      "case_id": "RC-20-LOAN-STATUS-REG",
+      "project_key": "ybt-p9-t51",
+      "category": "regulatory_clause",
+      "query": "LOAN_STATUS（贷款状态）的监管报送口径及分类标准是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "19",
+          "source_id": "doc-3-loan-caliber",
+          "locator": "贷款口径 A3:C3"
+        }
+      ],
+      "expected_answer_points": [
+        "按五级分类口径报送",
+        "分类枚举包括：正常、关注、次级、可疑、损失"
+      ],
+      "required_citations": [
+        "19"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 real-fragment-check.xlsx 贷款口径 A3:C3（unit 19）监管口径原文核定。"
+      }
+    },
+    {
+      "case_id": "FD-01-E010001",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010001（产品ID）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "52",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A2:H2"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：编码类",
+        "数据格式：anc..32"
+      ],
+      "required_citations": [
+        "52"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A2:H2（unit 52）核定。"
+      }
+    },
+    {
+      "case_id": "FD-02-E010002",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010002（机构ID）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "53",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A3:H3"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：编码类",
+        "数据格式：anc..24"
+      ],
+      "required_citations": [
+        "53"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A3:H3（unit 53）核定。"
+      }
+    },
+    {
+      "case_id": "FD-03-E010003",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010003（产品名称）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "54",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A4:H4"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc"
+      ],
+      "required_citations": [
+        "54"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A4:H4（unit 54）核定。"
+      }
+    },
+    {
+      "case_id": "FD-04-E010004",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010004（产品编号）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "55",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A5:H5"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：编码类",
+        "数据格式：an"
+      ],
+      "required_citations": [
+        "55"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A5:H5（unit 55）核定。"
+      }
+    },
+    {
+      "case_id": "FD-05-E010005",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010005（科目类型）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "56",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A6:H6"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：代码类",
+        "数据格式：2!n"
+      ],
+      "required_citations": [
+        "56"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A6:H6（unit 56）核定。"
+      }
+    },
+    {
+      "case_id": "FD-06-E010007",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010007（产品类别）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "57",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A7:H7"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc..200"
+      ],
+      "required_citations": [
+        "57"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A7:H7（unit 57）核定。"
+      }
+    },
+    {
+      "case_id": "FD-07-E010008",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010008（自营标识）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "58",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A8:H8"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：代码类",
+        "数据格式：2!n"
+      ],
+      "required_citations": [
+        "58"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A8:H8（unit 58）核定。"
+      }
+    },
+    {
+      "case_id": "FD-08-E010009",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010009（产品币种）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "59",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A9:H9"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc"
+      ],
+      "required_citations": [
+        "59"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A9:H9（unit 59）核定。"
+      }
+    },
+    {
+      "case_id": "FD-09-E010010",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010010（产品期限）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "60",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A10:H10"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc"
+      ],
+      "required_citations": [
+        "60"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A10:H10（unit 60）核定。"
+      }
+    },
+    {
+      "case_id": "FD-10-E010011",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010011（产品成立日期）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "61",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A11:H11"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：日期类",
+        "数据格式：YYYY-MM-DD"
+      ],
+      "required_citations": [
+        "61"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A11:H11（unit 61）核定。"
+      }
+    },
+    {
+      "case_id": "FD-11-E010012",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010012（产品到期日期）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "62",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A12:H12"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：日期类",
+        "数据格式：YYYY-MM-DD"
+      ],
+      "required_citations": [
+        "62"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A12:H12（unit 62）核定。"
+      }
+    },
+    {
+      "case_id": "FD-12-E010013",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010013（产品期次）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "63",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A13:H13"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：数值类",
+        "数据格式：n"
+      ],
+      "required_citations": [
+        "63"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A13:H13（unit 63）核定。"
+      }
+    },
+    {
+      "case_id": "FD-13-E010014",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010014（利率类型）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "64",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A14:H14"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：代码类",
+        "数据格式：2!n"
+      ],
+      "required_citations": [
+        "64"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A14:H14（unit 64）核定。"
+      }
+    },
+    {
+      "case_id": "FD-14-E010015",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010015（产品状态代码）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "65",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A15:H15"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：代码类",
+        "数据格式：2!n"
+      ],
+      "required_citations": [
+        "65"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A15:H15（unit 65）核定。"
+      }
+    },
+    {
+      "case_id": "FD-15-E010018",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010018（代客产品所属机构名称）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "66",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A16:H16"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc"
+      ],
+      "required_citations": [
+        "66"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A16:H16（unit 66）核定。"
+      }
+    },
+    {
+      "case_id": "FD-16-E010016",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010016（备注）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "67",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A17:H17"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：文本类",
+        "数据格式：anc"
+      ],
+      "required_citations": [
+        "67"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A17:H17（unit 67）核定。"
+      }
+    },
+    {
+      "case_id": "FD-17-E010017",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010017（采集日期）的字段画像中数据类别和数据格式定义是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "68",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "字段画像 A18:H18"
+        }
+      ],
+      "expected_answer_points": [
+        "数据类别：日期类",
+        "数据格式：YYYY-MM-DD"
+      ],
+      "required_citations": [
+        "68"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 字段画像 A18:H18（unit 68）核定。"
+      }
+    },
+    {
+      "case_id": "FD-18-DUEBILL-NO",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "DUEBILL_NO（借据号）的字段定义和长度补位格式要求是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "20",
+          "source_id": "doc-3-loan-caliber",
+          "locator": "贷款口径 A4:C4"
+        }
+      ],
+      "expected_answer_points": [
+        "借据唯一编号",
+        "长度为 24 位",
+        "左补零"
+      ],
+      "required_citations": [
+        "20"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 real-fragment-check.xlsx 贷款口径 A4:C4（unit 20）核定。"
+      }
+    },
+    {
+      "case_id": "FD-19-E010016-DEF",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010016（备注）的业务含义及多条备注事项的分隔规范是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "50",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A31:G31"
+        }
+      ],
+      "expected_answer_points": [
+        "描述其他字段未能详尽说明的情况或对本条报送记录的特殊说明",
+        "不同备注事项用英文半角分号隔开"
+      ],
+      "required_citations": [
+        "50"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A31:G31（unit 50）核定。"
+      }
+    },
+    {
+      "case_id": "FD-20-E010017-DEF",
+      "project_key": "ybt-p9-t51",
+      "category": "field_definition",
+      "query": "T_5_1 表中 E010017（采集日期）的字段业务定义及表示方式是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "51",
+          "source_id": "doc-4-t51-regulatory-profile",
+          "locator": "监管口径 A32:G32"
+        }
+      ],
+      "expected_answer_points": [
+        "数据表字段信息的采集日期，特定日历日的标识",
+        "由日历年、日历月、日历日等数据组合表示"
+      ],
+      "required_citations": [
+        "51"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_监管口径与字段画像.xlsx 监管口径 A32:G32（unit 51）核定。"
+      }
+    },
+    {
+      "case_id": "MD-01-DEBIT-E010001",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010001（产品ID）的业务口径、来源系统、来源表字段及处理逻辑类型是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "178",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A2:L2"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，取自产品业务基本信息（HYF_PD_BIC_INFO）的 PRD_ID",
+        "处理逻辑类型为直取（HYF_PD_BIC_INFO.PRD_ID → E010001），当前为待确认草稿"
+      ],
+      "required_citations": [
+        "178"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A2:L2（unit 178）核定。"
+      }
+    },
+    {
+      "case_id": "MD-02-DEBIT-E010002",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010002（机构ID）的业务口径和集市映射加工规则是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "179",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A3:L3"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，涉及集市表 HYF_BK_INST_INFO 与 HYF_PD_BIC_INFO",
+        "按表达式 SUBSTR(C_FINA_LICEN_NO,1,11)|BRANCH_NO 加工，处理逻辑类型为加工"
+      ],
+      "required_citations": [
+        "179"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A3:L3（unit 179）核定。"
+      }
+    },
+    {
+      "case_id": "MD-03-DEBIT-E010005",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010005（科目类型）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "182",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A6:L6"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，取自 HYF_PD_BIC_INFO 的 GL_TYP（科目类型）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "182"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A6:L6（unit 182）核定。"
+      }
+    },
+    {
+      "case_id": "MD-04-DEBIT-E010008",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010008（自营标识）的业务口径和来源表字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "184",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A8:L8"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，取自 HYF_PD_BIC_INFO 的 SELF_SUPPORT_FLG（自营标识）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "184"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A8:L8（unit 184）核定。"
+      }
+    },
+    {
+      "case_id": "MD-05-DEBIT-E010009",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010009（产品币种）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "185",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A9:L9"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，取自 HYF_PD_BIC_INFO 的 PRD_CURR_TYP（产品币种）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "185"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A9:L9（unit 185）核定。"
+      }
+    },
+    {
+      "case_id": "MD-06-DEBIT-SFJJGDM",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 SFJJGDM（省局分局机构代码）的业务口径及集市映射状态是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "193",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A17:L17"
+        }
+      ],
+      "expected_answer_points": [
+        "暂无集市映射依据，需借记卡业务补充取数口径，不得直接引用其他场景口径",
+        "跑批脚本 YBT_T_5_1.sql 中由脚本常量或采集参数赋值，处理逻辑类型为加工"
+      ],
+      "required_citations": [
+        "193"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A17:L17（unit 193）核定。"
+      }
+    },
+    {
+      "case_id": "MD-07-DEBIT-E010010",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "借记卡场景下 E010010（产品期限）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "195",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A19:L19"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为借记卡系统，取自 HYF_PD_BIC_INFO 的 PRD_TERM（产品期限）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "195"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A19:L19（unit 195）核定。"
+      }
+    },
+    {
+      "case_id": "MD-08-CREDIT-E010001",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010001（产品ID）的业务口径、来源系统及来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "196",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A20:L20"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，取自 HYF_PD_BIC_INFO 的 PRD_ID（产品ID）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "196"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A20:L20（unit 196）核定。"
+      }
+    },
+    {
+      "case_id": "MD-09-CREDIT-E010002",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010002（机构ID）的业务口径及集市映射加工表达式是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "197",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A21:L21"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，涉及集市表 HYF_BK_INST_INFO 与 HYF_PD_BIC_INFO",
+        "按表达式 SUBSTR(C_FINA_LICEN_NO,1,11)|BRANCH_NO 加工，处理逻辑类型为加工"
+      ],
+      "required_citations": [
+        "197"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A21:L21（unit 197）核定。"
+      }
+    },
+    {
+      "case_id": "MD-10-CREDIT-E010003",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010003（产品名称）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "198",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A22:L22"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，取自 HYF_PD_BIC_INFO 的 PROD_NAM（产品名称）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "198"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A22:L22（unit 198）核定。"
+      }
+    },
+    {
+      "case_id": "MD-11-CREDIT-E010007",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010007（产品类别）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "201",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A25:L25"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，取自 HYF_PD_BIC_INFO 的 PRD_TYP（产品类别）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "201"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A25:L25（unit 201）核定。"
+      }
+    },
+    {
+      "case_id": "MD-12-CREDIT-E010014",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010014（利率类型）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "207",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A31:L31"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，取自 HYF_PD_BIC_INFO 的 RATE_TYP（利率类型）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "207"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A31:L31（unit 207）核定。"
+      }
+    },
+    {
+      "case_id": "MD-13-CREDIT-E010015",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010015（产品状态代码）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "208",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A32:L32"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，取自 HYF_PD_BIC_INFO 的 PRD_STATUS_TYP（产品状态代码）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "208"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A32:L32（unit 208）核定。"
+      }
+    },
+    {
+      "case_id": "MD-14-CREDIT-E010017",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "信用卡场景下 E010017（采集日期）的业务口径及集市映射情况是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "212",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A36:L36"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为贷记卡系统，暂无集市映射依据，不得直接引用其他场景口径",
+        "跑批脚本 YBT_T_5_1.sql 中由脚本常量或采集参数赋值，处理逻辑类型为加工"
+      ],
+      "required_citations": [
+        "212"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A36:L36（unit 212）核定。"
+      }
+    },
+    {
+      "case_id": "MD-15-WM-E010001",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010001（产品ID）的业务口径、来源系统及来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "214",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A38:L38"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，取自 HYF_PD_BIC_INFO 的 PRD_ID（产品ID）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "214"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A38:L38（unit 214）核定。"
+      }
+    },
+    {
+      "case_id": "MD-16-WM-E010002",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010002（机构ID）的业务口径及集市映射加工规则是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "215",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A39:L39"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，涉及集市表 HYF_BK_INST_INFO 与 HYF_PD_BIC_INFO",
+        "按表达式 SUBSTR(C_FINA_LICEN_NO,1,11)|BRANCH_NO 加工，处理逻辑类型为加工"
+      ],
+      "required_citations": [
+        "215"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A39:L39（unit 215）核定。"
+      }
+    },
+    {
+      "case_id": "MD-17-WM-E010011",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010011（产品成立日期）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "222",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A46:L46"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，取自 HYF_PD_BIC_INFO 的 PRD_REGDATE（产品成立日期）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "222"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A46:L46（unit 222）核定。"
+      }
+    },
+    {
+      "case_id": "MD-18-WM-E010012",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010012（产品到期日期）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "223",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A47:L47"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，取自 HYF_PD_BIC_INFO 的 PRD_EXPIRY_DATE（产品到期日期）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "223"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A47:L47（unit 223）核定。"
+      }
+    },
+    {
+      "case_id": "MD-19-WM-E010013",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010013（产品期次）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "224",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A48:L48"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，取自 HYF_PD_BIC_INFO 的 PRD_PERIOD（产品期次）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "224"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A48:L48（unit 224）核定。"
+      }
+    },
+    {
+      "case_id": "MD-20-WM-E010018",
+      "project_key": "ybt-p9-t51",
+      "category": "metric_definition",
+      "query": "代销理财场景下 E010018（代客产品所属机构名称）的业务口径和来源字段是什么？",
+      "expected_evidence": [
+        {
+          "evidence_id": "227",
+          "source_id": "doc-7-t51-scenario-caliber",
+          "locator": "场景口径 A51:L51"
+        }
+      ],
+      "expected_answer_points": [
+        "来源系统为理财销售系统，取自 HYF_PD_BIC_INFO 的 REPLACE_PRD_BRANCH_NAM（代客产品所属机构名称）",
+        "处理逻辑类型为直取"
+      ],
+      "required_citations": [
+        "227"
+      ],
+      "annotation": {
+        "status": "accepted",
+        "case_author": "banking-domain-analyst",
+        "expected_author": "regulatory-caliber-drafter",
+        "reviewer_id": "independent-banking-reviewer",
+        "reviewed_at": "2026-12-17",
+        "basis": "依据 T_5_1_场景口径与溯源.xlsx 场景口径 A51:L51（unit 227）核定。"
+      }
+    }
+  ]
+}
