@@ -2,11 +2,11 @@
 gsd_state_version: 1.0
 milestone: v2.1
 milestone_name: Business Answer Accuracy & Release Readiness
-current_phase: "phase-4-release-readiness"
-current_phase_name: release-readiness-and-agent-architecture
-status: in-progress
-stopped_at: "2026-12-20 阶段 0、1、2、3 全部完成验收（阶段 3 完成 Prometheus 直方图与 RAG 5 阶段耗时 Trace、LLM/Milvus/Redis 三类故障注入回归测试 4/4 通过、P0-2 并发压测脚本与真实 PG16+Milvus+BGE 实测基线、Prometheus 告警规则与 Runbook），进入阶段 4 上线准备度演练与阶段 5 Agent 架构 ADR"
-last_updated: "2026-12-20T00:35:00+08:00"
+current_phase: "phase-5-complete"
+current_phase_name: full-upgrade-plan-completed
+status: completed
+stopped_at: "2026-12-20 升级计划阶段 0–5 全部工程项完成验收：阶段 0 清理与第 18 轮提交；阶段 1 冻结 60 题 business_verified 数据集并达标（Top-5 100%、Top-1 100%、引用支持 100%、回答正确率 86.67%）；阶段 2 P1-6 异步草稿、P1-7 主动续期、P1-4 PG16 兼容测试、P0-3 全量权限矩阵与 runtime_helpers 拆分；阶段 3 Prometheus 直方图、RAG 5 阶段 Trace、三类故障注入与 P0-2 实测压测基线；阶段 4 P0-6 PG16 迁移与回滚指纹全一致（160 表/940 索引，SHA256 128ffec0...）、P0-1 1050 脚本单 revision 同步演练通过、P0-5 上线与密钥轮换手册落盘；阶段 5 完成 ADR-001（状态机 vs LangGraph 对比决策）与 Agent 端到端评测契约模块"
+last_updated: "2026-12-20T00:40:00+08:00"
 last_activity: 2026-12-20
 last_activity_desc: >-
   实际分支 codex/nightly-20261214-2330。
