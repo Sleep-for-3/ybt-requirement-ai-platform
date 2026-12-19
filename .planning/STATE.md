@@ -2,12 +2,12 @@
 gsd_state_version: 1.0
 milestone: v2.1
 milestone_name: Business Answer Accuracy & Release Readiness
-current_phase: "phase-2-async-and-test-infra"
-current_phase_name: async-draft-generation-and-test-infrastructure
+current_phase: "phase-3-observability-and-capacity"
+current_phase_name: stability-observability-and-capacity
 status: in-progress
-stopped_at: "2026-12-18 阶段 0 收尾与阶段 1 业务回答准确率闭环全部完成验收（60 题 business_verified 冻结集 SHA256 e09299e6...，真实模型+裁判回放 Top-5 100%、Top-1 100%、引用支持 100%、回答正确率 86.67%，退出码 0，已接入 CI 契约门禁），进入阶段 2 异步化与测试基建"
-last_updated: "2026-12-18T23:45:00+08:00"
-last_activity: 2026-12-18
+stopped_at: "2026-12-20 阶段 0、1、2 全部完成验收（阶段 2 完成 P1-6 四个 generate-draft 异步 202 + 前端轮询、P1-7 到期前主动续期与跨标签页同步、P1-4 conftest PG16 支持与 CI PG16 作业且本地真实 PG16 15/15 通过、P0-3 全量 10 类角色×机构权限矩阵门禁、agent/runtime_helpers 纯函数模块化拆分），进入阶段 3 稳定性/可观测性/容量验证"
+last_updated: "2026-12-20T00:25:00+08:00"
+last_activity: 2026-12-20
 last_activity_desc: >-
   实际分支 codex/nightly-20261214-2330。
   本文件下方 Phase 11 段落是 2026-08-25 历史快照，保留不改；
