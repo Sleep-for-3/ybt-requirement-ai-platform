@@ -566,41 +566,13 @@ def _next_runnable_step(db, task: AgentTask) -> AgentStep | None:
     return None
 
 
-def _bounded_payload(value: Any, limit: int = MAX_CARRY_CHARS) -> Any:
-    """Tool step output is carried to later tools, but never unbounded."""
-
-    if value is None:
-        return None
-    try:
-        encoded = json.dumps(value, ensure_ascii=False, default=str)
-    except (TypeError, ValueError):
-        return None
-    if len(encoded) <= limit:
-        return value
-    return {"truncated": True, "original_chars": len(encoded), "reason": "context_budget",
-            "preview": encoded[: max(0, limit - 200)]}
-
-
-def _model_execution(result: ToolResult) -> dict[str, Any]:
-    """Did a model actually run for this step, or did it take a governed degraded path?"""
-
-    metadata = dict(result.model_metadata or {})
-    degraded = str(result.degraded_path or "") or None
-    model_name = metadata.get("model_name") or metadata.get("model")
-    if not model_name:
-        for gap in result.gaps:
-            if str(gap.get("code") or "") in {"skill_binding_missing", "model_unavailable",
-                                               "llm_unavailable", "model_not_configured"}:
-                degraded = degraded or str(gap.get("code"))
-    executed = bool(model_name) and degraded is None
-    return {
-        "executed": executed,
-        "model_name": model_name,
-        "provider": metadata.get("provider") or metadata.get("provider_type"),
-        "prompt_version": metadata.get("prompt_version"),
-        "degraded_path": None if executed else degraded,
-        "reason": None if executed else (degraded or "deterministic_path"),
-    }
+from app.services.agent.runtime_helpers import (
+    bounded_payload as _bounded_payload,
+    continuation_job_key as _continuation_job_key,
+    http_error_code as _http_error_code,
+    model_execution_summary as _model_execution,
+    safe_token_usage as _safe_token_usage,
+)
 
 
 def _completed_call(db, step: AgentStep) -> AgentToolCall | None:
@@ -1082,25 +1054,7 @@ async def _execute_step(db, task: AgentTask, project: Project, actor: Principal,
     return "failed"
 
 
-def _continuation_job_key(task: AgentTask, record: AgentHumanDecision, decision: str) -> str:
-    """A stable idempotency key for the run a single human decision asks for.
-
-    Keyed on the decision row's own id, so redelivering the *same* decision deduplicates
-    to one job while a later, different decision (an edit-and-approve retry, or a second
-    gate in the same plan version) legitimately gets its own run.
-    """
-
-    from app.services.task_queue.idempotency import semantic_idempotency_key
-
-    return semantic_idempotency_key(
-        job_type=AGENT_JOB_TYPE,
-        payload={
-            "agent_task_id": task.id,
-            "plan_version": task.plan_version,
-            "decision_id": record.id,
-            "decision": decision,
-        },
-    )
+# `_continuation_job_key` is extracted to `runtime_helpers.py` and re-exported above.
 
 
 def _stage_continuation(
@@ -1209,11 +1163,7 @@ def _missing_permissions(db, actor: Principal, project_id: int, permissions) -> 
     return missing
 
 
-def _http_error_code(exc: HTTPException) -> str:
-    detail = exc.detail
-    if isinstance(detail, dict):
-        return str(detail.get("error_code") or detail.get("code") or f"http_{exc.status_code}")
-    return f"http_{exc.status_code}"
+# `_http_error_code` is extracted to `runtime_helpers.py` and re-exported above.
 
 
 def _record_failure(db, task: AgentTask, step: AgentStep, call: AgentToolCall, error: tuple[str, str],
@@ -1286,16 +1236,7 @@ def _record_success(db, task: AgentTask, step: AgentStep, call: AgentToolCall, r
             call.token_usage_json = _safe_token_usage(usage)
 
 
-def _safe_token_usage(usage: dict) -> dict:
-    # Audit redaction removes keys containing "token". Only numeric usage counters
-    # may bypass that rule; credential-shaped strings and unknown keys never do.
-    counters = {"prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens",
-                "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "reasoning_tokens"}
-    safe = {key: value for key, value in usage.items()
-            if key in counters and type(value) is int and value >= 0}
-    if type(usage.get("usage_available")) is bool:
-        safe["usage_available"] = usage["usage_available"]
-    return safe
+# `_safe_token_usage` is extracted to `runtime_helpers.py` and re-exported above.
 
 
 def _apply_result(db, task: AgentTask, project: Project, step: AgentStep, call: AgentToolCall,

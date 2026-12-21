@@ -43,7 +43,7 @@ test("服务端先判版本再判字节，旧版渲染器单独计数", () => {
   assert.match(service, /if expected and \(artifact\.renderer_version or ""\) != expected:/);
   assert.match(service, /旧版渲染器已不存在/);
   // 判定顺序：产物在不在 → 版本对不对 → 字节一不一致。
-  const historicalAt = service.indexOf("STATUS_HISTORICAL\n");
+  const historicalAt = service.indexOf('entry["status"] = STATUS_HISTORICAL');
   const identicalAt = service.indexOf("entry[\"status\"] = STATUS_IDENTICAL");
   assert.ok(historicalAt > 0 && identicalAt > historicalAt, "历史版本判定必须在字节比对之前");
 });

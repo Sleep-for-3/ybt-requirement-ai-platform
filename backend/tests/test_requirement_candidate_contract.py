@@ -148,3 +148,19 @@ def test_mapping_sources_are_citable_without_widening_selected_scope():
     without_mapping = candidate()
     without_mapping["physical_references"] = [{"kind": "mart", "table_id": 30, "field_id": 31}]
     assert "生成结果引用了范围外的物理字段" in check_candidate_compliance(frozen_context(), without_mapping)
+
+
+def test_legacy_mapping_without_owner_is_limited_to_single_field_inputs():
+    mapping = {"source": "field_mapping", "kind": "mart", "table_id": 8, "field_id": 12}
+    frozen = {"field_ids": [1], "fields": [{"target": {"id": 1}}], "sections": ["business"],
+              "mapping_sources": [mapping]}
+    assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == [mapping]
+    mapping["target_field_id"] = None
+    assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == []
+    del mapping["target_field_id"]
+    frozen["field_ids"].append(2)
+    frozen["fields"].append({"target": {"id": 2}})
+    assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == []
+    mapping["target_field_id"] = 2
+    assert project_candidate_context(frozen, 1, "business")["mapping_sources"] == []
+    assert project_candidate_context(frozen, 2, "business")["mapping_sources"] == [mapping]

@@ -23,6 +23,7 @@ from app.schemas.quality import (
     QualityExpectationCreate,
     QualityExpectationRead,
     QualityExpectationStatusTransition,
+    QualityRuleReuse,
 )
 from app.services.auth.dependencies import CurrentPrincipal
 from app.services.auth.permission_service import PermissionService
@@ -122,6 +123,32 @@ def create_quality_expectation(
     db: Session = Depends(get_db),
 ) -> dict:
     project = PermissionService(db, principal).require_project_permission(project_id, "project.manage")
+    if payload.source_type == "quality_reuse":
+        raise HTTPException(422, "请从已确认规则发起复用")
+    return _create_expectation(db, project, principal, payload)
+
+
+@router.post("/projects/{project_id}/quality-expectations/{expectation_id}/reuse",
+             response_model=QualityExpectationRead, status_code=201)
+def reuse_quality_rule(project_id: int, expectation_id: int, payload: QualityRuleReuse,
+                       principal: CurrentPrincipal, db: Session = Depends(get_db)):
+    project = PermissionService(db, principal).require_project_permission(project_id, "project.manage")
+    source = db.scalar(select(DataQualityExpectation).where(
+        DataQualityExpectation.id == expectation_id, DataQualityExpectation.project_id == project_id,
+    ).with_for_update())
+    if source is None:
+        raise HTTPException(404, "规则不存在或不可见")
+    if source.status != "confirmed" or source.rule_type not in {"not_null", "unique"}:
+        raise HTTPException(409, "仅支持复用已确认的非空或唯一规则")
+    draft = QualityExpectationCreate(
+        rule_code=payload.rule_code, rule_name=payload.rule_name, rule_type=source.rule_type,
+        severity=source.severity, source_type="quality_reuse", source_id=source.id,
+    )
+    return _create_expectation(db, project, principal, draft)
+
+
+def _create_expectation(db: Session, project, principal, payload: QualityExpectationCreate) -> dict:
+    project_id = project.id
     values = payload.model_dump(exclude={"bindings"})
     expectation = DataQualityExpectation(
         project_id=project_id,
@@ -143,9 +170,12 @@ def create_quality_expectation(
         db.flush()
         for binding in payload.bindings:
             _create_binding(db, project_id, expectation.id, binding)
-    except (IntegrityError, ValueError) as exc:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409 if isinstance(exc, IntegrityError) else 422, detail=str(exc)) from exc
+        raise HTTPException(409, "规则代码或绑定已存在，请检查后重试") from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     record_audit(
         db,
         action="create_data_quality_expectation",

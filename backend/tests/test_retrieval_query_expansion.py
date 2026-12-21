@@ -60,6 +60,10 @@ def test_detect_intent_prefers_processing_over_regulatory():
     assert detect_intent("这个字段来自哪个系统、哪张表") == "lineage"
     assert detect_intent("借记卡场景下这个字段的业务口径") == "scenario"
     assert detect_intent("产品ID 的监管口径原文") == "regulatory"
+    assert detect_intent("E010016 备注的业务含义是什么") == "regulatory"
+    assert detect_intent("E010017 采集日期的字段业务定义") == "regulatory"
+    assert detect_intent("产品ID 的字段定义是什么") == "field_definition"
+    assert detect_intent("产品ID 的字段画像数据类别和数据格式") == "field_definition"
     assert detect_intent("T_5_1 有哪些字段") is None
 
 

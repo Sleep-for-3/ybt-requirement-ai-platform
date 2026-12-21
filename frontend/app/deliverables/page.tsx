@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import { Package, PackagePlus, RefreshCw } from "lucide-react";
 
 import { useProjectWorkspace } from "@/components/ProjectContext";
 import { StatefulLink } from "@/components/StatefulLink";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { DeliverablePackage, DeliverableTemplate, TargetTable, apiGet, apiPost } from "@/lib/api";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
+import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { describeError } from "@/lib/user-message.mjs";
 import { roleLabel } from "@/lib/product-language";
@@ -22,7 +24,12 @@ export default function Page() {
   const [packageName, setPackageName] = useState("");
   const [message, setMessage] = useState("");
 
+  const { run: save, isRunning: saving } = useAsyncAction({ onError: error => setMessage(readError(error)) });
+  const loadSequence = useRef(0);
+  useUnsavedChanges(`deliverables-${projectId}`, Boolean(packageName || tableId || versionId));
+
   async function load() {
+    const sequence = ++loadSequence.current;
     if (!projectId) return;
     try {
       const [packages, targetTables, templateRows] = await Promise.all([
@@ -30,25 +37,26 @@ export default function Page() {
         apiGet<TargetTable[]>(`/target-tables?project_id=${projectId}`),
         apiGet<DeliverableTemplate[]>(`/projects/${projectId}/deliverable-templates`),
       ]);
+      if (sequence !== loadSequence.current) return;
       setItems(packages);
       setTables(targetTables);
       setTemplates(templateRows);
     } catch (error) {
-      setMessage(readError(error));
+      if (sequence === loadSequence.current) setMessage(readError(error));
     }
   }
   useEffect(() => { void load(); }, [projectId]);
 
   async function create() {
     if (!projectId || !tableId || !versionId) return;
-    try {
+    await save(async () => {
       await apiPost(`/projects/${projectId}/deliverables`, { package_name:packageName || null, target_table_id:Number(tableId), template_version_id:Number(versionId) });
       setPackageName("");
+      setTableId("");
+      setVersionId("");
       setMessage("正式交付包已创建。");
       await load();
-    } catch (error) {
-      setMessage(readError(error));
-    }
+    });
   }
 
   return (
@@ -56,7 +64,7 @@ export default function Page() {
       <WorkspaceHeader title="正式交付工作台" meta="字段准备度、后台任务、审核与正式版本" />
       <div className="mx-auto max-w-7xl space-y-5 p-4 lg:p-6">
         {permissions.can("deliverable.manage") ? (
-          <section className="panel grid gap-3 p-4 lg:grid-cols-[1fr_1fr_1fr_auto]">
+          <fieldset disabled={saving} className="panel grid gap-3 p-4 lg:grid-cols-[1fr_1fr_1fr_auto]">
             <input
               className="control"
               onChange={event => setPackageName(event.target.value)}
@@ -83,7 +91,7 @@ export default function Page() {
               <PackagePlus size={16} />
               创建交付包
             </button>
-          </section>
+          </fieldset>
         ) : (
           <p className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-slate-600">
             当前角色为 {roleLabel(permissions.role)}，可查看交付状态，但不能创建交付包。

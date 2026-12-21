@@ -18,6 +18,14 @@ from app.schemas import (
     ScenarioTechnicalLineageUpdate,
 )
 from app.services.mapping.scenario_draft_generator import generate_business_draft, generate_technical_draft
+from app.services.task_queue.draft_generation_jobs import (
+    JOB_TYPE_SCENARIO_BUSINESS,
+    JOB_TYPE_SCENARIO_TECHNICAL,
+    enqueue_draft_generation_job,
+    scenario_business_draft_job_handler,
+    scenario_technical_draft_job_handler,
+    should_enqueue_draft_generation,
+)
 from app.services.auth.dependencies import CurrentPrincipal
 from app.services.auth.permission_service import PermissionService
 from app.services.governance.scenario_review import ensure_scenario_mapping_editable
@@ -115,6 +123,7 @@ async def generate_scenario_business_draft(
     mapping_id: int,
     principal: CurrentPrincipal,
     as_of: date | None = Query(default=None),
+    async_mode: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> ScenarioBusinessMapping:
     mapping = _business_or_404(db, mapping_id)
@@ -125,6 +134,16 @@ async def generate_scenario_business_draft(
             principal,
         ).require_project_permission(mapping.project_id, "business.edit")
         ensure_scenario_mapping_editable(db, "scenario_business", mapping.id)
+        if should_enqueue_draft_generation(async_mode):
+            return enqueue_draft_generation_job(
+                db,
+                authorized_project,
+                principal,
+                job_type=JOB_TYPE_SCENARIO_BUSINESS,
+                mapping_id=mapping_id,
+                as_of=as_of,
+                handler=scenario_business_draft_job_handler,
+            )
         return await generate_business_draft(
             db,
             mapping_id,
@@ -252,6 +271,7 @@ async def generate_scenario_technical_draft(
     lineage_id: int,
     principal: CurrentPrincipal,
     as_of: date | None = Query(default=None),
+    async_mode: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> ScenarioTechnicalLineage:
     lineage = _lineage_or_404(db, lineage_id)
@@ -262,6 +282,16 @@ async def generate_scenario_technical_draft(
             principal,
         ).require_project_permission(lineage.project_id, "technical.edit")
         ensure_scenario_mapping_editable(db, "scenario_technical", lineage.id)
+        if should_enqueue_draft_generation(async_mode):
+            return enqueue_draft_generation_job(
+                db,
+                authorized_project,
+                principal,
+                job_type=JOB_TYPE_SCENARIO_TECHNICAL,
+                mapping_id=lineage_id,
+                as_of=as_of,
+                handler=scenario_technical_draft_job_handler,
+            )
         return await generate_technical_draft(
             db,
             lineage_id,

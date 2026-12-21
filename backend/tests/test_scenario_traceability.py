@@ -1437,7 +1437,122 @@ def test_scenario_mappings_adopt_drafts_quality_checks_and_knowledge_search() ->
         assert search["items"][0]["score"] > 0
 
 
-def test_source_recommendations_are_scored_explained_and_selected_explicitly() -> None:
+def test_source_citations_require_evidence_for_the_specific_table_and_column():
+    from app.services.recommendation.source_field_recommender import _source_matches, _citation_summary
+
+    texts = [
+        "ECIF 客户资料", "LOAN_BALANCE_EXT.CUST_ID2", "LOAN_BALANCE.ACCT_NO",
+        "OTHER_TABLE.CUST_ID", "LOAN_BALANCE.ACCT_NO 与 OTHER_TABLE.CUST_ID 关联",
+        "来源表：LOAN_BALANCE，来源字段：CUST_ID", "ecif.loan_balance.cust_id",
+        "来源表英文名：ODS.LOAN_BALANCE；来源字段英文名：CUST_ID",
+    ]
+    items = [dict(knowledge_unit_id=i, content=text, source_file_name="mapping.xlsx",
+                  source_sheet_name="借据", source_cell_range=f"A{i}") for i, text in enumerate(texts, 1)]
+    matches = _source_matches(items, "LOAN_BALANCE", "CUST_ID")
+    ids, refs = _citation_summary(items, matches)
+    assert ids == [6, 7, 8]
+    assert all(ref["supports_candidate_source"] for ref in refs)
+    assert refs[0]["source_cell_range"] == "A6"
+    ids, refs = _citation_summary(items, _source_matches(items, "LOAN_BALANCE", "ID"))
+    assert ids == [1, 2, 3]
+    assert all(not ref["supports_candidate_source"] and ref["citation_role"] == "target_semantics_only"
+               for ref in refs)
+
+
+def test_recommendation_evidence_cannot_join_different_sources(db_session):
+    from app.models import SqlFile, SqlParseResult
+    from app.services.recommendation.source_field_recommender import _score_catalog_candidate, _sql_context
+
+    project, other = Project(name="贷款"), Project(name="其他项目")
+    db_session.add_all([project, other])
+    db_session.flush()
+    statements = [
+        (project, "select l.CUST_ID AS customer from LOAN_EXT l", True),
+        (project, "select ORG.CUST_ID, ID from LOAN join ORG on LOAN.ID=ORG.ID", True),
+        (project, "select BALANCE from LOAN", True),
+        (project, "select CUST_ID from LOAN", False),
+        (other, "select CUST_ID from LOAN", True),
+    ]
+    for owner, sql, success in statements:
+        file = SqlFile(project_id=owner.id, file_name="source.sql", storage_path="synthetic", raw_sql=sql)
+        db_session.add(SqlParseResult(project_id=owner.id, sql_file=file, parsed_success=success))
+    db_session.flush()
+    pairs = _sql_context(db_session, project.id)
+    assert pairs == {("loan_ext", "cust_id"), ("org", "cust_id"), ("loan", "balance")}
+    item = dict(score=0.2, match_reasons=[], table_name="LOAN", column_name="CUST_ID", schema_name="ods")
+    scenario = SimpleNamespace(id=1, scenario_name="贷款")
+    history = [SimpleNamespace(source_schema_name="ods", source_table_english_name="LOAN_EXT",
+                               source_field_english_name="CUST_ID", scenario_id=1)]
+    score, reasons, _ = _score_catalog_candidate(item, scenario, [], history, pairs, False)
+    assert score == 0.2 and not reasons
+    history[0].source_table_english_name = "loan"
+    score, reasons, _ = _score_catalog_candidate(item, scenario, [], history, pairs, False)
+    assert score == 0.37 and "当前场景历史匹配" in reasons
+
+
+def test_sql_context_prunes_unrelated_tables_and_reads_legacy_sql(db_session, monkeypatch):
+    from app.models import SqlFile, SqlParseResult
+    from app.services.recommendation import source_field_recommender as recommender
+    from app.services.sql_parser import parse_sql, projected_source_columns
+
+    project = Project(name="脚本表名过滤")
+    db_session.add(project)
+    db_session.flush()
+    statements = [
+        "with c as (select a.ID from ODS.LOAN a) select ID from c",
+        "select balance from ARCHIVE.loan",
+        "select ID from LOAN_EXT",
+        "select legacy_id from customer",
+    ]
+    for raw_sql in statements:
+        file = SqlFile(project_id=project.id, file_name="source.sql", storage_path="synthetic", raw_sql=raw_sql)
+        tables = [] if raw_sql == statements[-1] else parse_sql(raw_sql).source_tables
+        db_session.add(SqlParseResult(project_id=project.id, sql_file=file,
+                                      parsed_success=True, source_tables_json=tables))
+    db_session.flush()
+    parsed = []
+
+    def record_sql(raw_sql):
+        parsed.append(raw_sql)
+        return projected_source_columns(raw_sql)
+
+    monkeypatch.setattr(recommender, "projected_source_columns", record_sql)
+    assert recommender._sql_context(db_session, project.id, set()) == set()
+    assert not parsed
+    pairs = recommender._sql_context(db_session, project.id, {"ods.loan", "CUSTOMER"})
+    assert pairs == {("ods.loan", "id"), ("archive.loan", "balance"), ("customer", "legacy_id")}
+    assert set(parsed) == {statements[0], statements[1], statements[3]}
+
+
+def test_source_evidence_distinguishes_schemas_and_cte_aliases():
+    from app.services.recommendation.source_field_recommender import _source_matches, _sql_mentions
+    from app.services.sql_parser import projected_source_columns
+
+    documents = [
+        {"content": "来源表：ARCHIVE.LOAN，来源字段：CUST_ID"},
+        {"content": "ARCHIVE.LOAN.CUST_ID"},
+        {"content": "ARCHIVE . LOAN . CUST_ID"},
+        {"content": "ODS.LOAN.CUST_ID"},
+        {"content": "DB.ODS.LOAN.CUST_ID"},
+        {"content": "来源表：LOAN，来源字段：CUST_ID"},
+    ]
+    assert _source_matches(documents, "LOAN", "CUST_ID", "ods") == documents[3:]
+    pairs = projected_source_columns("""
+        WITH ACTIVE AS (
+            SELECT l.CUST_ID AS borrower, 1 AS flag
+            FROM ODS.LOAN l JOIN PARTY p ON p.ID = l.ID
+        )
+        SELECT active.borrower FROM active
+    """)
+    assert pairs == {("ods.loan", "cust_id")}
+    assert _sql_mentions(pairs, "LOAN", "CUST_ID", "ODS")
+    assert not _sql_mentions(pairs, "LOAN", "CUST_ID", "ARCHIVE")
+
+
+def test_source_recommendations_are_scored_explained_and_selected_explicitly(tmp_path, monkeypatch) -> None:
+    from app.services import sql_file_service
+
+    monkeypatch.setattr(sql_file_service, "get_settings", lambda: SimpleNamespace(storage_dir=tmp_path))
     with _client() as client:
         project = _post(client, "/api/projects", {"name": "来源推荐项目"})
         table = _post(client, "/api/target-tables", {
@@ -1486,9 +1601,21 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly() -
             "source_name": "无关场景绑定", "evidence_summary": "只属于其他目标字段",
         })
 
+        sql = b"""
+            WITH cards AS (
+                SELECT c.CARD_PRODUCT_ID FROM ODS.CPS_CARDPRODUCT c
+                JOIN OTHER_TABLE o ON c.CARD_ID = o.ID
+            )
+            SELECT cards.CARD_PRODUCT_ID FROM cards
+        """
+        uploaded = client.post("/api/sql-files/upload", data={"project_id": project["id"]},
+                               files={"file": ("cards.sql", sql, "text/plain")})
+        assert uploaded.status_code == 200
+        assert uploaded.json()["parse_result"]["parsed_success"]
         response = _post(client, f"/api/target-fields/{field['id']}/scenarios/{scenario['id']}/recommend-sources", {})
         top = response["recommendations"][0]
         assert top["recommended_field_name"] == source["field_code"]
+        assert "SQL 解析证据匹配" in top["recommend_reason"]
         assert top["score"] > response["recommendations"][-1]["score"]
         assert top["recommend_reason"]
         assert "场景匹配" in top["recommend_reason"]
@@ -1498,6 +1625,7 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly() -
             item for item in response["recommendations"] if item["recommended_field_name"] == unrelated_source["field_code"]
         )
         assert "已绑定人工证据" not in unrelated_recommendation["recommend_reason"]
+        assert "SQL 解析证据匹配" not in unrelated_recommendation["recommend_reason"]
 
         selected = _post(client, f"/api/source-recommendations/{top['id']}/select", {})
         assert selected["recommendation"]["selected_flag"] is True
@@ -1505,6 +1633,18 @@ def test_source_recommendations_are_scored_explained_and_selected_explicitly() -
         assert selected["lineage"]["source_table_english_name"] == "CPS_CARDPRODUCT"
         assert selected["lineage"]["source_field_english_name"] == "CARD_PRODUCT_ID"
         assert selected["lineage"]["final_content"] is None
+
+        lineage_id = selected["lineage"]["id"]
+        _post(client, f"/api/mappings/scenario_technical/{lineage_id}/evidence", {
+            "evidence_type": "manual_note", "source_name": "技术确认记录", "evidence_summary": "确认借记卡来源",
+        })
+        path = f"/api/scenario-technical-lineages/{lineage_id}"
+        confirmed = _post(client, f"{path}/confirm", {"confirmed_by": "tester"})
+        assert confirmed["tech_confirm_status"] == "confirmed"
+        for candidate, action in [(unrelated_recommendation, "select"), (top, "adopt")]:
+            conflict = client.post(f"/api/source-recommendations/{candidate['id']}/{action}", json={})
+            assert conflict.status_code == 409
+            assert client.get(path).json() == confirmed
 
 
 @contextmanager

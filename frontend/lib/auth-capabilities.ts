@@ -1,5 +1,6 @@
 export type AuthCapabilities = {
   can_view_admin: boolean;
+  can_view_prompt_versions: boolean;
   can_manage_institutions: boolean;
   can_manage_users: boolean;
   can_view_permission_matrix: boolean;
@@ -18,6 +19,7 @@ export type AuthMe = {
 
 export const NO_CAPABILITIES: AuthCapabilities = {
   can_view_admin: false,
+  can_view_prompt_versions: false,
   can_manage_institutions: false,
   can_manage_users: false,
   can_view_permission_matrix: false,

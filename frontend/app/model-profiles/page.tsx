@@ -231,7 +231,7 @@ export default function Page() {
                   name="requirement_max_input_bytes"
                   type="number"
                   min={1}
-                  max={64000}
+                  max={128000}
                   required
                   defaultValue={editing?.config_json.requirement_max_input_bytes ?? 64000}
                   key={`requirement-budget-${editing?.id || 0}`}

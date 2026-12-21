@@ -6,7 +6,40 @@ row first. These tests pin detection and unit labelling; the ranking effect is
 verified by the replay script (`stale_index_probe` and per-case ranks).
 """
 
-from app.services.retrieval.query_expansion import detect_systems, unit_system
+from app.services.retrieval.query_expansion import (
+    business_terms, detect_systems, extract_table_codes, matches_table_code, matching_business_term, unit_system,
+)
+
+
+def test_business_terms_respect_comparisons_and_exclusions():
+    assert "累计逾期" in business_terms("历次逾期合计多少天？")
+    assert "交易发生日" in business_terms("昨天消费，消费当天的日期怎么取？")
+    assert "客户编号" in business_terms("不查证件号码，只问客户号")
+    assert "住房按揭" not in business_terms("公积金中心委托银行办理的房贷")
+    assert not business_terms("只查授信额度编号，和合同金额无关")
+    assert not business_terms("收款方和付款方分别是谁？")
+    assert not business_terms("公积金贷款和商业住房贷款的差异")
+    assert not business_terms("交易日期与记账日分别怎么报？")
+    assert not business_terms("原币金额和折人民币金额分别怎么取？")
+    assert "原币金额" in business_terms("未折算前的外币金额")
+    terms = business_terms("商业房贷怎么报？")
+    assert matching_business_term(terms, "公积金住房贷款", "") is None
+    assert matching_business_term(terms, "商业住房贷款", "") == "住房贷款"
+
+
+def test_reporting_codes_in_chinese_questions_keep_identifier_boundaries():
+    assert detect_systems("请比较g0902表和YBT的East转换") == {"1104", "ybt", "east"}
+    assert detect_systems("FORECAST NORTHEAST 110400 G110001") == set()
+    assert extract_table_codes("查G01表、g0902表和8.13的口径") == {"G01", "G0902", "8.13"}
+    assert extract_table_codes("V2.0.0、A_G01、G01070、3.25%") == set()
+
+
+def test_main_and_secondary_table_codes_require_an_exact_match():
+    assert matches_table_code("表号（主）：G01", None, {"G01"})
+    assert matches_table_code("表号(副): 8.13", None, {"8.13"})
+    assert matches_table_code("贷款余额", "g0902", {"G0902"})
+    assert not matches_table_code("表号（主）：G0107；表号（副）：8.13", None, {"G01", "8.1"})
+    assert not matches_table_code("报送比例为8.13%", None, {"8.13"})
 
 
 def test_detect_systems_recognises_single_system_questions():

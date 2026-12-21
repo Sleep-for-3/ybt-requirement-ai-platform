@@ -232,3 +232,30 @@ def _client() -> Iterator[TestClient]:
     finally:
         app.dependency_overrides.clear()
         Base.metadata.drop_all(engine)
+
+
+def test_reuse_requires_confirmed_same_project_rule_and_drops_business_data():
+    with _client() as client:
+        project = _post(client, "/api/projects", {"name": "合成甲"})
+        other = _post(client, "/api/projects", {"name": "合成乙"})
+        root = f"/api/projects/{project['id']}/quality-expectations"
+        source = _post(client, root, {
+            "rule_name": "合成字段检查", "rule_code": "SOURCE", "rule_type": "not_null",
+            "description": "项目专用描述", "severity": "error", "parameters_json": {"field": "专用字段"},
+            "bindings": [{"scope_type": "monitoring", "entity_type": "monitoring_target", "entity_key": "专用对象"}],
+        })
+        path = f"{root}/{source['id']}/reuse"
+        data = {"rule_code": "NEW", "rule_name": "合成复用"}
+        assert client.post(path, json=data).status_code == 409
+        _post(client, f"/api/quality-expectations/{source['id']}/status", {"status": "confirmed"})
+        foreign = f"/api/projects/{other['id']}/quality-expectations/{source['id']}/reuse"
+        assert client.post(foreign, json=data).status_code == 404
+        assert client.post(path, json={**data, "status": "confirmed"}).status_code == 422
+        copied = _post(client, path, data)
+        assert (copied["rule_type"], copied["severity"], copied["status"]) == ("not_null", "error", "draft")
+        assert copied["source_id"] == source["id"] and copied["confirmed_by"] is None
+        assert copied["description"] is None and not copied["bindings"]
+        assert copied["expression"] is None and copied["parameters_json"] == {}
+        assert client.post(path, json=data).status_code == 409
+        assert len(client.get(root).json()) == 2
+        assert client.get(f"/api/projects/{other['id']}/quality-expectations").json() == []

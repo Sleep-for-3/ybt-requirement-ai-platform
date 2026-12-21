@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import secrets
 import socket
 import subprocess
@@ -72,12 +72,11 @@ def formal_vector_identity() -> dict[str, str]:
 
 
 def _wsl_path(path: Path) -> str:
-    if not path.is_absolute():
+    windows_path = PureWindowsPath(path)
+    if not windows_path.is_absolute() or len(windows_path.drive) != 2:
         raise ValueError("Expected an absolute Windows path")
-    absolute = path.resolve().as_posix()
-    if len(absolute) < 3 or absolute[1:3] != ":/":
-        raise ValueError("Expected an absolute Windows path")
-    return f"/mnt/{absolute[0].lower()}/{absolute[3:]}"
+    absolute = path.resolve() if os.name == "nt" else windows_path
+    return f"/mnt/{absolute.drive[0].lower()}/{absolute.as_posix()[3:]}"
 
 
 def _sha256(path: Path) -> str:

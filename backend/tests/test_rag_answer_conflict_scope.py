@@ -110,3 +110,40 @@ def test_partly_unknown_answer_scope_stays_conservative():
             item(3, 'E010007', '产品类别填0201')]
     unknown = dict(knowledge_unit_id=4, content='未标注字段的补充证据', authority_rank=2)
     assert grounded._evidence_conflicts(rows, relevant_items=[rows[2], unknown], query='如何填报？')
+
+
+def test_format_lengths_row_numbers_and_standards_are_not_code_values():
+    assert extract_code_values('数据格式：anc..32；来源行：12；长度不超过32位，前14/15位使用编码') == set()
+    assert extract_code_values('遵循（GB/T 12406-2008）；SUBSTR(C_FINA_LICEN_NO,1,11)；来源行：19') == set()
+    assert extract_code_values('前11位与金融许可证号前11位相同，后13位使用内部机构号；来源行：13') == set()
+
+
+def test_same_document_version_refinement_subset_is_not_a_conflict():
+    full_enum = item(
+        29,
+        'E010005',
+        '监管口径正文：01-资产；02-负债；03-所有者权益；04-损益；05-资产负债共同类；06-表外；00-其他。；来源行：16',
+        document_version_id=8,
+    )
+    refinement = item(
+        30,
+        'E010005',
+        '监管答复：建议信用卡填01资产，借记卡填02负债，法透归为00其他。；来源行：16',
+        document_version_id=8,
+    )
+    assert grounded._evidence_conflicts([full_enum, refinement]) == []
+    # Across different document versions, differing code sets remain a real conflict.
+    other_version = {**refinement, 'document_version_id': 9}
+    assert grounded._evidence_conflicts([full_enum, other_version])
+
+
+def test_split_claims_all_keeps_sql_function_commas_inside_parentheses_intact():
+    from app.services.rag.citation_support import split_claims_all
+
+    text = (
+        "代销理财场景口径：模板集市表原文为 HYF_BK_INST_INFO||HYF_PD_BIC_INFO，"
+        "模板集市字段原文为 SUBSTR(C_FINA_LICEN_NO,1,11)|BRANCH_NO [215]。"
+    )
+    claims = split_claims_all(text)
+    assert all("SUBSTR(C_FINA_LICEN_NO,1,11)|BRANCH_NO" in claim or "HYF_BK_INST_INFO" in claim for claim in claims)
+    assert not any(claim.endswith("：1。") or claim.endswith("：11)|BRANCH_NO。") for claim in claims)

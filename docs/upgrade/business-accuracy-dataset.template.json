@@ -1,0 +1,42 @@
+{
+  "schema": "business-accuracy-v1",
+  "dataset_version": "business-accuracy-YYYYMMDD-v1",
+  "label_status": "business_unverified",
+  "source_materials": [
+    {
+      "source_id": "replace-with-authorized-material-id",
+      "title": "replace-with-desensitized-document-title",
+      "scope": "project"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "replace-with-case-id",
+      "project_key": "replace-with-project-key",
+      "category": "regulatory_clause",
+      "query": "replace-with-business-question",
+      "expected_evidence": [
+        {
+          "evidence_id": "replace-with-knowledge-unit-id",
+          "source_id": "replace-with-authorized-material-id",
+          "locator": "replace-with-page-section-or-line"
+        }
+      ],
+      "expected_answer_points": [
+        "replace-with-required-answer-point"
+      ],
+      "required_citations": [
+        "replace-with-knowledge-unit-id"
+      ],
+      "annotation": {
+        "status": "draft",
+        "case_author": "",
+        "expected_author": "",
+        "reviewer_id": "",
+        "reviewed_at": "",
+        "basis": "",
+        "dispute_note": ""
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@ from app.models import (
     PromptTemplateVersion,
     RagEvaluationCase,
     RagEvaluationRun,
+    RetrievalLog,
     User,
 )
 from app.services.auth.dependencies import Principal, get_current_principal
@@ -61,9 +62,12 @@ def _client(monkeypatch) -> Iterator[tuple[TestClient, sessionmaker, dict[str, o
         admin = User(username="p0_platform_admin", display_name="平台管理员", status="active")
         analyst = User(username="p0_analyst", display_name="甲银行分析员", status="active")
         outsider = User(username="p0_outsider", display_name="乙银行分析员", status="active")
-        db.add_all([admin, analyst, outsider])
+        bank_admin = User(username="bank_admin", display_name="机构管理员", status="active")
+        db.add_all([admin, analyst, outsider, bank_admin])
         db.flush()
         db.add_all([
+            InstitutionMembership(institution_id=bank_a.id, user_id=bank_admin.id,
+                                  role="institution_admin", status="active"),
             InstitutionMembership(
                 institution_id=operator.id,
                 user_id=admin.id,
@@ -178,6 +182,7 @@ def _client(monkeypatch) -> Iterator[tuple[TestClient, sessionmaker, dict[str, o
         db.commit()
         ids = {
             "admin": admin.id,
+            "bank_admin": bank_admin.id,
             "analyst": analyst.id,
             "outsider": outsider.id,
             "project_a": project_a.id,
@@ -215,6 +220,7 @@ def test_ai_routes_require_authentication_and_platform_admin_for_prompts(monkeyp
         assert client.get("/api/prompt-versions").status_code == 403
 
         _as(Principal(int(ids["admin"]), "p0_platform_admin", "平台管理员"))
+        assert client.get("/api/auth/me").json()["capabilities"]["can_view_prompt_versions"] is True
         response = client.get("/api/prompt-versions")
         assert response.status_code == 200
         assert response.json()[0]["prompt_key"] == "lineage_edge_explanation"
@@ -223,8 +229,56 @@ def test_ai_routes_require_authentication_and_platform_admin_for_prompts(monkeyp
             "activation": "latest_enabled_by_prompt_key",
             "system_prompt": "effective",
             "user_prompt_template": "read_only_not_rendered",
-            "note": "当前版本记录仅供技术查看；编辑、测试、发布和回滚尚未开放。",
+            "note": "版本记录只读。保存新草稿后可模拟试跑，发布和回滚均生成新版本。",
         }
+
+
+def test_bank_admin_can_evaluate_only_own_projects_and_cannot_read_platform_settings(monkeypatch):
+    with _client(monkeypatch) as (client, _, ids):
+        _as(Principal(ids["bank_admin"], "bank_admin", "机构管理员"))
+        auth = client.get("/api/auth/me").json()
+        assert auth["capabilities"]["can_view_admin"] is True
+        assert auth["capabilities"]["can_view_prompt_versions"] is False
+        assert client.get("/api/prompt-versions").status_code == 403
+        assert client.get("/api/model-profiles").status_code == 200
+        payload = {"case_name": "合成样例", "query_text": "合成测试"}
+        for project, expected in [("project_a", 200), ("project_b", 404)]:
+            path = f"/api/projects/{ids[project]}/evaluations/cases"
+            assert client.post(path, json=payload).status_code == expected
+            assert client.get(path).status_code == expected
+
+
+def test_retrieval_feedback_requires_the_original_project_user_and_hit(monkeypatch):
+    with _client(monkeypatch) as (client, factory, ids):
+        project_id = int(ids["project_a"])
+        _as(Principal(int(ids["analyst"]), "p0_analyst", "甲银行分析员"))
+        with factory() as db:
+            logs = [
+                RetrievalLog(project_id=pid, created_by=actor, query_text="借据号取值",
+                             query_type="hybrid", retrieval_strategy="hybrid",
+                             filters_json={"knowledge_types": ["regulatory_qa"]}, result_ids_json=[12])
+                for pid, actor in ((project_id, "p0_analyst"), (project_id, "other"),
+                                   (int(ids["project_b"]), "p0_analyst"))
+            ]
+            db.add_all(logs)
+            db.commit()
+            own, other_user, other_project = [log.id for log in logs]
+        url = f"/api/projects/{project_id}/feedback"
+        payload = dict(feedback_type="retrieval", target_type="knowledge_unit", target_id=12,
+                       rating="correct", retrieval_log_id=own, comment="备注")
+        for log_id in (other_user, other_project):
+            assert client.post(url, json={**payload, "retrieval_log_id": log_id}).status_code == 404
+        assert client.post(url, json={**payload, "target_id": 13}).status_code == 400
+        for rating in ("correct", "incorrect", "partially_correct"):
+            response = client.post(url, json={**payload, "rating": rating})
+            assert response.status_code == 200
+            convert = f"{url}/{response.json()['id']}/evaluation-case"
+            case = client.post(convert).json()
+            assert case["query_text"] == "借据号取值"
+            assert case["input_context_json"]["knowledge_types"] == ["regulatory_qa"]
+            assert case["input_context_json"].get("rejected_unit_id") == (12 if rating == "incorrect" else None)
+            assert case["expected_knowledge_unit_ids_json"] == ([12] if rating == "correct" else [])
+            assert client.post(convert).json()["id"] == case["id"]
 
 
 def test_evaluation_feedback_and_run_access_are_project_isolated(monkeypatch) -> None:
@@ -244,6 +298,9 @@ def test_evaluation_feedback_and_run_access_are_project_isolated(monkeypatch) ->
         assert client.get(f"/api/projects/{project_a}/evaluations/cases").status_code == 200
         assert client.get(f"/api/projects/{project_b}/evaluations/cases").status_code in (403, 404)
 
+        history = client.get(f"/api/projects/{project_a}/evaluations/runs")
+        assert [entry["id"] for entry in history.json()] == [run_id]
+        assert client.get(f"/api/projects/{project_b}/evaluations/runs").status_code == 404
         assert client.get(f"/api/evaluation-runs/{run_id}").status_code == 200
         assert client.get(f"/api/evaluation-runs/{run_id}/results").status_code == 200
 
@@ -388,3 +445,63 @@ def test_evaluation_run_creation_derives_creator_and_institution(monkeypatch) ->
         assert response.status_code == 200, response.text
         assert response.json()["created_by"] == "p0_analyst"
         assert response.json()["institution_id"] is not None
+
+
+def test_prompt_draft_simulate_publish_and_rollback(monkeypatch):
+    from app.models import AuditLog
+    from app.services.llm.prompt_runtime import get_prompt_runtime
+
+    with _client(monkeypatch) as (client, factory, ids):
+        root = "/api/prompt-versions"
+        key = "lineage_edge_explanation"
+        payload = {"expected_active_id": None, "prompt_key": key, "system_prompt": "血缘关系业务解释，限定合成输入", "change_note": "隔离测试"}
+        _as(Principal(ids["bank_admin"], "bank_admin", "机构管理员"))
+        assert client.post(f"{root}/drafts", json=payload).status_code == 403
+        assert client.post(f"{root}/1/publish", json={"expected_active_id": 1}).status_code == 403
+        assert client.post(f"{root}/1/rollback", json={"expected_active_id": 1}).status_code == 403
+        _as(Principal(ids["admin"], "p0_platform_admin", "平台管理员"))
+        original = client.get(root).json()[0]
+        assert client.post(f"{root}/drafts", json=dict(payload, prompt_key="ai_skill:test")).status_code == 422
+        assert client.post(f"{root}/drafts", json=payload).status_code == 409
+        payload["expected_active_id"] = original["id"]
+        draft = client.post(f"{root}/drafts", json=payload).json()
+        assert draft["enabled"] is False
+        path = f"{root}/{draft['id']}"
+        simulated = client.post(f"{path}/simulate", json={"input_text": "{}"}).json()
+        assert simulated["provider"] == "mock" and simulated["output"]["business_summary"]
+        with factory() as db:
+            assert get_prompt_runtime(db, key).system_prompt == original["system_prompt"]
+        expected = {"expected_active_id": original["id"]}
+        published = client.post(f"{path}/publish", json=expected).json()
+        assert published["enabled"] is True
+        assert client.post(f"{path}/publish", json=expected).status_code == 409
+        with factory() as db:
+            assert get_prompt_runtime(db, key).system_prompt == payload["system_prompt"]
+        restored = client.post(f"{root}/{original['id']}/rollback", json={"expected_active_id": published["id"]})
+        assert restored.json()["version_no"] > published["version_no"]
+        with factory() as db:
+            assert get_prompt_runtime(db, key).system_prompt == original["system_prompt"]
+            assert [row.action for row in db.query(AuditLog).order_by(AuditLog.id)] == [
+                "prompt_draft", "prompt_publish", "prompt_rollback",
+            ]
+
+
+def test_first_publication_can_restore_builtin_prompt(monkeypatch):
+    from app.services.llm.prompt_runtime import get_prompt_runtime
+
+    with _client(monkeypatch) as (client, factory, ids):
+        _as(Principal(ids["admin"], "p0_platform_admin", "平台管理员"))
+        root = "/api/prompt-versions"
+        key = "scenario_business_mapping"
+        default = next(row for row in client.get(f"{root}/defaults").json() if row["key"] == key)
+        draft = client.post(f"{root}/drafts", json={
+            "prompt_key": key, "expected_active_id": None, "system_prompt": "合成文本", "change_note": "试用",
+        }).json()
+        with factory() as db:
+            assert get_prompt_runtime(db, key).system_prompt == default["system_prompt"]
+        published = client.post(f"{root}/{draft['id']}/publish", json={"expected_active_id": None}).json()
+        baseline = next(row for row in client.get(root).json() if row["prompt_key"] == key and row["version_no"] == 1)
+        restored = client.post(f"{root}/{baseline['id']}/rollback", json={"expected_active_id": published["id"]})
+        assert restored.status_code == 200
+        with factory() as db:
+            assert get_prompt_runtime(db, key).system_prompt == default["system_prompt"]

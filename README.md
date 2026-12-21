@@ -20,7 +20,7 @@ SQL 解析、数据源安全查询、自然语言任务和数据库探查结果�
 
 ## 技术栈
 
-- 前端：Next.js 14、React 18、TypeScript、Tailwind CSS、lucide-react
+- 前端：Next.js 15、React 19、TypeScript、Tailwind CSS、lucide-react
 - 后端：FastAPI、SQLAlchemy 2、Pydantic、Alembic、Uvicorn
 - 数据库：PostgreSQL（生产及 Windows 本地默认）、SQLite（自动测试与显式兼容模式）
 - 后台任务：Redis + Celery Worker；知识上传立即返回后台任务，索引按批次写入

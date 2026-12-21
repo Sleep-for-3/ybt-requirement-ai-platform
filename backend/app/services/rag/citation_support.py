@@ -271,8 +271,37 @@ def split_claims(text: str) -> list[str]:
 
 
 _COMPOUND_MARKER = re.compile(r"(?:条件|口径|范围|包括|包含|分别为|分别|如下|以下)\s*[:：]")
-_ENUMERATION_SPLIT = re.compile(r"[、，,]")
 MAX_COMPOUND_ITEMS = 8
+
+
+def _split_top_level_enumeration(text: str) -> list[str]:
+    """Split on Chinese/ASCII list separators only outside parentheses.
+
+    SQL expressions such as ``SUBSTR(C_FINA_LICEN_NO,1,11)`` contain commas inside
+    parentheses; splitting those commas manufactures nonsensical fragments like
+    ``1`` as standalone claims.
+    """
+    items: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "（(":
+            depth += 1
+            current.append(ch)
+        elif ch in "）)":
+            depth = max(0, depth - 1)
+            current.append(ch)
+        elif depth == 0 and ch in "、，,":
+            part = "".join(current).strip()
+            if part:
+                items.append(part)
+            current = []
+        else:
+            current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        items.append(tail)
+    return items
 
 
 def _expand_compound_claim(sentence: str) -> list[str]:
@@ -288,7 +317,7 @@ def _expand_compound_claim(sentence: str) -> list[str]:
         return [sentence]
     head = sentence[: match.start()].strip()
     tail = sentence[match.end():].rstrip("。；;.!！ ").strip()
-    items = [item.strip() for item in _ENUMERATION_SPLIT.split(tail) if item.strip()]
+    items = _split_top_level_enumeration(tail)
     if len(items) < 2 or len(items) > MAX_COMPOUND_ITEMS:
         return [sentence]
     # 只有一项带冒号的普通句子（如「说明：xxx」之外的描述）不应被拆碎

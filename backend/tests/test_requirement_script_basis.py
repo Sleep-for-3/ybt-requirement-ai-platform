@@ -166,6 +166,7 @@ def test_reverse_policy_is_frozen_and_excel_uses_same_snapshot(snapshot_api):
     snapshot = deepcopy(fixed.content_json)
     assert snapshot["script_basis"]["policy_snapshot"]["evidence"][0]["content"] == "FIXED_POLICY"
     generation = build_requirement_input(db, fixed, [field.id], ["lineage"])
+    assert fixed.content_json == snapshot
     assert generation["evidence"][0]["content"] == "FIXED_POLICY"
     unit.content = "CHANGED_POLICY"; db.flush()
     with pytest.raises(HTTPException):
@@ -174,7 +175,9 @@ def test_reverse_policy_is_frozen_and_excel_uses_same_snapshot(snapshot_api):
     assert book["固定制度依据"]["D2"].value == "FIXED_POLICY"
     assert book["固定脚本事实"].max_row > 1
     assert "CHANGED_POLICY" not in str(snapshot)
-    assert client.get(base + "/script-basis-impact?content_version=2").json()["pending_review"]
+    impact = client.get(base + "/script-basis-impact?content_version=2")
+    assert impact.status_code == 200, impact.json().get("detail")
+    assert impact.json()["pending_review"]
 
 
 def test_cross_project_script_version_denied_even_with_both_memberships(snapshot_api):

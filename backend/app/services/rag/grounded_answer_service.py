@@ -1,10 +1,19 @@
 import json
+import logging
 import math
 import re
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from app.core.observability import (
+    build_log_event,
+    current_request_id,
+    observe_rag_stage,
+    record_llm_call,
+    record_rag_answer,
+)
 from app.core.settings import get_settings
 from app.models import KnowledgeDocumentVersion, Project
 from app.services.llm.prompt_runtime import (
@@ -115,11 +124,17 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             PermissionService(db, filters["principal"]).require_project_permission(
                 project_id, "knowledge.search")
     authorize()
+    pipeline_started = time.perf_counter()
+    stage_timings_ms: dict[str, float] = {}
+    t_plan = time.perf_counter()
     plan = await plan_query(
         db, project_id, query, filters.get("history"), settings,
         model_profile_id=filters.get("model_profile_id"))
+    stage_timings_ms["query_plan"] = round((time.perf_counter() - t_plan) * 1000.0, 2)
+    observe_rag_stage("query_plan", stage_timings_ms["query_plan"])
     authorize()
     reference_time = filters.get("historical_as_of") or datetime.now(timezone.utc)
+    t_retrieval = time.perf_counter()
     retrieval_log, items = HybridRetriever(db).search(
         project_id,
         query,
@@ -167,6 +182,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             item.get("regulatory_version") or item.get("internal_revision") or item.get("version"),
             pin_filters["pinned_versions"])]
     retrieval_items = list(items)
+    stage_timings_ms["retrieval"] = round((time.perf_counter() - t_retrieval) * 1000.0, 2)
+    observe_rag_stage("retrieval", stage_timings_ms["retrieval"])
     assembly = None
     if token_context or filters.get("evidence_roles"):
         items, assembly = assemble_context(
@@ -239,13 +256,14 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         "只列实际回答所缺的要点，不主动扩展用户未问的其他业务或其他可能取值；\n"
         "3. supported_claims 里每条结论也要带同样的编号标注；\n"
         "4. 证据不足以回答时，answer 直接说明缺什么，不要编造码值或条款；\n"
-        "5. 以本轮问题的适用范围判定是否完整。问题明确要求现行监管结论时，"
+        "5. 以本轮问题的适用范围判定是否完整。问题明确要求现行正式监管结论或正式监管规则时，"
         "缺少条文原文、分类口径或现行版本，必须在 cannot_answer_reason 写清楚缺什么；"
-        "若问题仅询问归档记录中的明确取值或已办结答复，且证据逐项覆盖，"
-        "则不能因为未说明其他业务、其他可选值或制度修订情况而判成无法完整回答。"
-        "能完整回答时 cannot_answer_reason 留空且 unsupported_claims 留空。\n"
+        "若问题仅询问归档记录中的明确取值或已办结答复，或询问业务场景口径、来源系统、来源表字段及加工处理逻辑等业务/技术沉淀记录，"
+        "且对应证据已逐项覆盖所问内容，则应在 answer 中如实写明来源性质（如演示草稿、需业务/技术确认），"
+        "将待确认事项写入 open_questions，而不要把用户未要求的“正式确认/终版监管规则”虚构为 unsupported_claims 或 cannot_answer_reason。"
+        "能完整回答所问范围时 cannot_answer_reason 留空且 unsupported_claims 留空。\n"
         "6. 严格遵守 provenance：source_category=business_material 或 technical_evidence 的内容只能作为参考，"
-        "不得改写成正式监管规则；机构建议、处理中意见和未定案口径必须明确标为建议或待确认。\n"
+        "不得改写成正式监管规则；机构建议、处理中意见和未定案/草稿口径在 answer 中必须明确标明其来源性质或待确认提示。\n"
         "7. 归档答疑应逐行区分问题、机构建议、牵头意见、反馈意见及流程状态，"
         "不能因整个文件标为regulatory_qa就把所有建议当定案。"
         "只有建议或仍处理中的行，必须注明提出者和未定案范围；"
@@ -259,7 +277,10 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         "9. 一表通、转1104、转EAST等体系分别依据provenance中的工作表和正文适用范围；"
         "问题同时涉及多个体系时逐项引用各自证据，缺少某体系证据就说明该部分缺口，"
         "不得借另一体系的意见替代，字段名称相同也不能自行合并。\n"
-        "10. 适用范围说明用中性措辞附在 answer 中，例如“上述为该归档记录的答复”；"
+        "10. 将来源和适用范围直接写入所引用的结论，例如“该归档记录中，… [123]”。"
+        "只在证据明确有答复时称为答复。单项提问只引用直接回答该项的依据，"
+        "缺少特定场景或时点的依据时直接指出缺口，省略相近指标、其他场景和无关材料。"
+        "并列、对比问题逐项引用，存在冲突或确需澄清歧义时列出各方依据。"
         "用户未询问、答案也未作出的扩展主张，不得虚构为 unsupported_claims 或缺证据原因。"
         "真实未定案建议、问题内缺口、冲突或版本不明仍必须明确待确认，不可为了完整而补造结论。"
         "\n11. 逐条保留反馈意见的语气强度：原文为“建议按业务实质分类填报”时，"
@@ -276,6 +297,7 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         if selected_profile_id is None
         else get_prompt_runtime(db, "regulatory_field_explanation",
                                 model_profile_id=selected_profile_id))
+    t_llm = time.perf_counter()
     try:
         model_input = prepare_model_input(
             runtime, prompt, [item["confidentiality_level"] for item in items],
@@ -291,11 +313,32 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             retrieval_log_id=retrieval_log.id,
             interactive=interactive,
         )
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "ok",
+            stage_timings_ms["llm_generate"],
+        )
     except LLMRuntimeError as exc:
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        observe_rag_stage("total", stage_timings_ms["total"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "degraded",
+            stage_timings_ms["llm_generate"],
+        )
+        record_rag_answer("degraded", "not_run")
         validate_citations(db, citations, **validation_options)
         authorize()
         if commit:
             db.commit()
+        degraded_meta = dict(getattr(exc, "execution_metadata", None) or {})
+        degraded_meta["stage_timings_ms"] = stage_timings_ms
         return _degraded_answer(
             citations,
             retrieval_log.id,
@@ -303,9 +346,20 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             items,
             conflicts,
             index_freshness,
-            getattr(exc, "execution_metadata", None),
+            degraded_meta,
         )
     except Exception as exc:
+        stage_timings_ms["llm_generate"] = round((time.perf_counter() - t_llm) * 1000.0, 2)
+        stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+        observe_rag_stage("llm_generate", stage_timings_ms["llm_generate"])
+        observe_rag_stage("total", stage_timings_ms["total"])
+        record_llm_call(
+            getattr(runtime, "provider_type", "unknown"),
+            getattr(runtime, "model_name", "unknown"),
+            "error",
+            stage_timings_ms["llm_generate"],
+        )
+        record_rag_answer("degraded", "not_run")
         validate_citations(db, citations, **validation_options)
         authorize()
         if commit:
@@ -315,6 +369,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             execution_kind="degraded",
             degraded_reason=getattr(exc, "error_type", type(exc).__name__),
         )
+        if isinstance(execution_metadata, dict):
+            execution_metadata = {**execution_metadata, "stage_timings_ms": stage_timings_ms}
         return {
             "answer": DEGRADED_ANSWER_TEXT, "confidence_level": "low", "citations": citations,
             "supported_claims": [], "unsupported_claims": [],
@@ -395,6 +451,7 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
     citation_support = None
     claim_support = None
     if get_settings().citation_support_check == "judge":
+        t_judge = time.perf_counter()
         # 只判定答案**实际引用**的知识单元：检索召回但从未被引用的证据与结论无关，
         # 不给它判定既正常也正确，不能反过来把整体降级（那是惩罚多召回）。
         citation_support = await check_citation_support(
@@ -417,6 +474,8 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             pinned_versions=filters.get("pinned_versions") or None,
         )
         claim_support = claim_support_summary(citation_support)
+        stage_timings_ms["citation_judge"] = round((time.perf_counter() - t_judge) * 1000.0, 2)
+        observe_rag_stage("citation_judge", stage_timings_ms["citation_judge"])
     validate_citations(db, citations, **validation_options)
     authorize()
     if commit:
@@ -451,6 +510,26 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         invalid_output=invalid_output,
         claim_support=claim_support,
         generated=base_confidence if answer_status == "grounded" else "low",
+    )
+    stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
+    observe_rag_stage("total", stage_timings_ms["total"])
+    verification_status = (claim_support or {}).get("verification") or "not_run"
+    record_rag_answer(answer_status, verification_status)
+    if isinstance(execution_metadata, dict):
+        execution_metadata = {**execution_metadata, "stage_timings_ms": stage_timings_ms}
+    logging.getLogger("app.rag.trace").info(
+        json.dumps(
+            build_log_event(
+                "rag_pipeline_trace",
+                request_id=current_request_id(),
+                project_id=project_id,
+                duration_ms=stage_timings_ms["total"],
+                answer_status=answer_status,
+                verification_status=verification_status,
+                stage_timings_ms=stage_timings_ms,
+            ),
+            ensure_ascii=False,
+        )
     )
     result = {
         "answer": answer,
@@ -536,15 +615,31 @@ def _compact_retrieval_item(item: dict) -> dict:
 
 
 def _judge_claims(answer: str, declared: list[str]) -> list[str]:
+    def is_scope_note(text: str) -> bool:
+        normalized = re.sub(r"\s+", "", str(text))
+        return any(
+            marker in normalized
+            for marker in (
+                "上述为该归档记录的答复",
+                "该内容仅作为参考",
+                "不作为正式监管规则",
+                "不是正式监管规则",
+            )
+        )
+
     def key(text):
         without_refs = re.sub(r"[\[【]\d+[\]】]", "", str(text))
         return re.sub(r"\s+", "", without_refs).rstrip("。；;.!！?？")
 
-    declared_by_key = {key(text): text for text in reversed(declared) if key(text)}
+    declared_by_key = {
+        key(text): text
+        for text in reversed(declared)
+        if key(text) and not is_scope_note(text)
+    }
     claims, seen = [], set()
     for text in [*split_claims_all(answer), *declared]:
         identity = key(text)
-        if identity and identity not in seen:
+        if identity and identity not in seen and not is_scope_note(text):
             claims.append(declared_by_key.get(identity, text))
             seen.add(identity)
     return claims
@@ -709,9 +804,29 @@ def _evidence_conflicts(items, *, relevant_items=None, query=""):
         if len(rows) < 2:
             continue
         # 同一数据项的多份资料：优先比“码值集合”，集合不同才是口径冲突；
+        # 同一文档版本内的监管原始口径（全量枚举）与监管定义细化（局部问答子集）属于互补关系，
+        # 只要两者的码值集合存在包含关系（子集），不误判为冲突；
         # 没有码值的资料仍退化为比 hash/正文，但只在显式 conflict_key 且高权威时才这样比，
         # 避免把同一数据项的不同问答误判成冲突。
-        code_sets = {frozenset(_code_set(row.get("content"))) for row in rows if _code_set(row.get("content"))}
+        row_code_pairs = [
+            (row.get("document_version_id"), frozenset(_code_set(row.get("content"))))
+            for row in rows
+            if _code_set(row.get("content"))
+        ]
+        code_sets = {codes for _, codes in row_code_pairs}
+        has_code_conflict = False
+        if len(code_sets) > 1:
+            for index, (ver_a, codes_a) in enumerate(row_code_pairs):
+                for ver_b, codes_b in row_code_pairs[index + 1:]:
+                    if codes_a == codes_b:
+                        continue
+                    same_doc_version = ver_a is not None and ver_a == ver_b
+                    if same_doc_version and (codes_a <= codes_b or codes_b <= codes_a):
+                        continue
+                    has_code_conflict = True
+                    break
+                if has_code_conflict:
+                    break
         explicit = any((row.get("metadata_json") or {}).get("conflict_key") for row in rows)
         queried_name = any(
             match.group(1).strip() in query
@@ -726,7 +841,7 @@ def _evidence_conflicts(items, *, relevant_items=None, query=""):
                 continue
         high_authority = any(row.get("authority_rank", 0) >= 4 for row in rows)
         signatures = {row.get("content_hash") or str(row.get("content") or "") for row in rows}
-        conflict = (len(code_sets) > 1) or (explicit and high_authority and len(signatures) > 1)
+        conflict = has_code_conflict or (explicit and high_authority and len(signatures) > 1)
         if conflict:
             conflicts.append({"topic": key, "message": "多份资料对同一数据项的口径不一致，需要人工确认。",
                 "citation_ids": [f"knowledge-unit-{row['knowledge_unit_id']}" for row in rows]})

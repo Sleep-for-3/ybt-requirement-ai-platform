@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { apiGet, apiPost, SourceToMartMapping, MartToYbtMapping } from "@/lib/api";
+import { type AsyncDraftJob, runAsyncDraftGeneration } from "@/lib/draft-generation.mjs";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { MappingGenerationProvenance } from "@/components/MappingGenerationProvenance";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
@@ -27,7 +28,7 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
   const [confirmed, setConfirmed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState("");
-  const alive = useRef(false), flight = useRef(false);
+  const alive = useRef(false), flight = useRef(false), pollController = useRef<AbortController | null>(null);
   const permissions = useProjectPermissions(mapping?.project_id);
   const base = `/${KINDS[kind].path}/${id}`;
   useEffect(() => {
@@ -37,23 +38,34 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
     apiGet<Mapping>(base, {signal: controller.signal}).then(setMapping).catch(cause => {
       if (!controller.signal.aborted) setError(describeError(cause, "映射草稿加载失败，请稍后重试。"));
     });
-    return () => {alive.current = false;controller.abort();};
+    return () => {alive.current = false;controller.abort();pollController.current?.abort();};
   }, [base, attempt]);
   const editable = mapping?.mapping_status === "draft" && !mapping.final_content?.trim() && permissions.can("technical.edit");
   async function action(operation: "generate-draft" | "adopt-ai-draft") {
     if (!editable || flight.current || (operation === "adopt-ai-draft" && !confirmed)) return;
     flight.current = true; setBusy(true);setError("");setNotice("");
+    const controller = new AbortController();
+    pollController.current = controller;
     try {
-      let payload = {};
-      if (operation === "adopt-ai-draft") {
+      let result: Mapping;
+      if (operation === "generate-draft") {
+        result = await runAsyncDraftGeneration<Mapping>({
+          submit: () => apiPost<Mapping | (AsyncDraftJob & { job_id: number })>(`${base}/generate-draft?async_mode=true`, {}),
+          getJob: (jobId: number) => apiGet<AsyncDraftJob>(`/jobs/${jobId}`, {signal: controller.signal}),
+          reloadMapping: () => apiGet<Mapping>(base, {signal: controller.signal}),
+          onProgress: (message: string) => { if (alive.current) setNotice(message); },
+          signal: controller.signal,
+        });
+      } else {
+        let payload = {};
         if (!globalThis.crypto?.subtle) throw new Error("当前连接无法核验候选正文，请使用安全连接重新打开页面。");
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(mapping?.ai_generated_content || ""));
         payload = {expected_draft_hash: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")};
+        result = await apiPost<Mapping>(`${base}/${operation}`, payload);
       }
-      const result = await apiPost<Mapping>(`${base}/${operation}`, payload);
       if (alive.current) {setMapping(result);setConfirmed(false);setNotice(operation === "generate-draft" ? "候选已生成，尚未采用。" : "已人工采用为最终内容，仍须完成审核。");}
     } catch (cause) {
-      if (alive.current) {
+      if (alive.current && !controller.signal.aborted) {
         setConfirmed(false);
         if (cause instanceof ApiError && cause.errorCode === "mapping_draft_changed") {
           setMapping(null);
@@ -61,7 +73,7 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
         } else setError(describeError(cause, "映射草稿操作未完成，请稍后重试。"));
       }
     }
-    finally {flight.current = false;if (alive.current) setBusy(false);}
+    finally {pollController.current = null;flight.current = false;if (alive.current) setBusy(false);}
   }
   return <main><WorkspaceHeader title={`${KINDS[kind].title}草稿核验`} meta="当前映射 · AI 候选与人工最终内容分别保留"/>
     <div className="mx-auto max-w-5xl space-y-4 p-6">

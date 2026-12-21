@@ -5,6 +5,7 @@ from fastapi import APIRouter,Depends,File,Form,HTTPException,Response,UploadFil
 from pydantic import BaseModel,Field
 from sqlalchemy import func,select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from app.core.database import get_db
 from app.models import (AIUserFeedback,BackgroundJob,EmbeddingIndexVersion,EmbeddingRecord,KnowledgeDocument,KnowledgeDocumentVersion,KnowledgeUnit,ModelCallLog,Project,PromptTemplateVersion,RagEvaluationCase,RagEvaluationResult,RagEvaluationRun)
 from app.core.settings import get_settings
@@ -17,7 +18,7 @@ from app.services.requirement_pins import pinned_versions_for_revision
 from app.services.knowledge_evidence import mode_knowledge_types
 from app.services.rag.data_field_answer_service import data_field_answer, project_entity
 from app.services.rag.document_preview_service import authorized_version, preview_document, original_content
-from app.models import TargetField, ProductScenario
+from app.models import TargetField, ProductScenario, RetrievalLog
 from app.services.retrieval import HybridRetriever
 from app.services.storage import get_storage_service
 from app.services.task_queue.domain_handlers import knowledge_embedding_reindex_handler,knowledge_ingestion_handler,knowledge_reindex_handler,rag_evaluation_handler
@@ -89,7 +90,22 @@ class AskRequest(SearchRequest):
     requirement_id: int | None = None
     requirement_content_version: int | None = None
 
-class BindFeedback(BaseModel):feedback_type:str;target_type:str;target_id:int;rating:str;correct_source_system:str|None=None;correct_table_name:str|None=None;correct_field_name:str|None=None;comment:str|None=None;model_call_log_id:int|None=None;output_hash:str|None=None;execution_kind:Literal["real_model","mock_model","deterministic","degraded"]|None=None;execution_metadata_json:dict|None=None
+class BindFeedback(BaseModel):
+    feedback_type: str
+    target_type: str
+    target_id: int
+    rating: str
+    correct_source_system: str | None = None
+    correct_table_name: str | None = None
+    correct_field_name: str | None = None
+    comment: str | None = None
+    retrieval_log_id: int | None = Field(default=None, gt=0)
+    model_call_log_id: int | None = None
+    output_hash: str | None = None
+    execution_kind: Literal["real_model","mock_model","deterministic","degraded"] | None = None
+    execution_metadata_json: dict | None = None
+
+
 class EvaluationCaseCreate(BaseModel):case_name:str;case_type:str="retrieval";query_text:str;target_field_id:int|None=None;scenario_id:int|None=None;expected_knowledge_unit_ids_json:list[int]=Field(default_factory=list);expected_source_system:str|None=None;expected_table_name:str|None=None;expected_field_name:str|None=None;expected_answer_keywords_json:list[str]=Field(default_factory=list);enabled:bool=True
 class EvaluationRunCreate(BaseModel):run_name:str;model_profile_id:int|None=None;retrieval_config_json:dict=Field(default_factory=dict)
 class FormalReindexRequest(BaseModel):
@@ -291,7 +307,7 @@ def search_with_plan(project_id: int, payload: PlannedSearchRequest, principal: 
 @router.post("/projects/{project_id}/knowledge/hybrid-search")
 def hybrid_search(project_id:int,payload:SearchRequest,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     try:
-        log,items=HybridRetriever(db).search(project_id,payload.query,payload.target_field_id,payload.scenario_id,payload.knowledge_types,payload.top_k,retrieval_mode=payload.retrieval_mode,include_history=payload.include_history,historical_as_of=payload.historical_as_of)
+        log,items=HybridRetriever(db).search(project_id,payload.query,payload.target_field_id,payload.scenario_id,payload.knowledge_types,payload.top_k,created_by=principal.username,retrieval_mode=payload.retrieval_mode,include_history=payload.include_history,historical_as_of=payload.historical_as_of)
     except ValueError as exc:
         raise HTTPException(400,str(exc)) from exc
     project=db.get(Project,project_id);record_audit(db,action="knowledge_search",resource_type="retrieval_log",resource_id=log.id,actor_user_id=principal.user_id,institution_id=project.institution_id if project else None,project_id=project_id,after={"result_count":len(items),"retrieval_mode":payload.retrieval_mode});db.commit();return {"retrieval_log_id":log.id,"retrieval_mode":payload.retrieval_mode,"items":items}
@@ -371,6 +387,17 @@ def create_case(project_id:int,payload:EvaluationCaseCreate,principal:CurrentPri
 def cases(project_id:int,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     PermissionService(db,principal).require_project_permission(project_id,"project.view")
     return [_row(item) for item in db.scalars(select(RagEvaluationCase).where(RagEvaluationCase.project_id==project_id)).all()]
+
+@router.get("/projects/{project_id}/evaluations/runs")
+def evaluation_history(project_id: int, principal: CurrentPrincipal, db: Session = Depends(get_db)):
+    PermissionService(db, principal).require_project_permission(project_id, "project.view")
+    runs = select(
+        RagEvaluationRun.id, RagEvaluationRun.run_name, RagEvaluationRun.status,
+        RagEvaluationRun.created_at, RagEvaluationRun.created_by,
+    ).where(RagEvaluationRun.project_id == project_id).order_by(RagEvaluationRun.id.desc()).limit(50)
+    return db.execute(runs).mappings().all()
+
+
 @router.post("/projects/{project_id}/evaluations/runs")
 async def create_run(project_id:int,payload:EvaluationRunCreate,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     project=PermissionService(db,principal).require_project_permission(project_id,"knowledge.manage")
@@ -394,15 +421,32 @@ def feedback_list(project_id:int,principal:CurrentPrincipal,db:Session=Depends(g
     PermissionService(db,principal).require_project_permission(project_id,"project.view")
     items=db.scalars(select(AIUserFeedback).where(AIUserFeedback.project_id==project_id).order_by(AIUserFeedback.id.desc()).limit(500)).all()
     return [_row(item) for item in items]
+def _feedback_search(db: Session, project_id: int, log_id: int, unit_id: int, username: str) -> RetrievalLog:
+    log = db.get(RetrievalLog, log_id)
+    if not log or log.project_id != project_id or log.created_by != username:
+        raise HTTPException(404, "检索记录不存在")
+    if unit_id not in log.result_ids_json:
+        raise HTTPException(400, "该知识条目不在本次检索结果中")
+    return log
+
+
 @router.post("/projects/{project_id}/feedback")
 def feedback(project_id:int,payload:BindFeedback,principal:CurrentPrincipal,db:Session=Depends(get_db)):
     project=PermissionService(db,principal).require_project_permission(project_id,"knowledge.manage")
     values=payload.model_dump()
     model_call_log_id=values.pop("model_call_log_id")
+    retrieval_log_id = values.pop("retrieval_log_id")
     requested_execution_kind=values.pop("execution_kind",None)
     values.pop("output_hash",None)
     values.pop("execution_metadata_json",None)
-    if model_call_log_id is not None:
+    if retrieval_log_id is not None:
+        if (model_call_log_id is not None or payload.feedback_type != "retrieval"
+                or payload.target_type != "knowledge_unit"
+                or payload.rating not in {"correct", "partially_correct", "incorrect"}):
+            raise HTTPException(400, "检索反馈的对象或评价不合法")
+        log = _feedback_search(db, project_id, retrieval_log_id, payload.target_id, principal.username)
+        values["execution_metadata_json"] = {"feedback_retrieval_log_id": log.id}
+    elif model_call_log_id is not None:
         run=db.get(ModelCallLog,model_call_log_id)
         if not run or run.project_id!=project_id:raise HTTPException(404,"模型调用记录不存在")
         values["output_hash"]=run.output_hash
@@ -423,7 +467,10 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
     feedback_item=db.get(AIUserFeedback,feedback_id)
     if not feedback_item or feedback_item.project_id!=project_id:
         raise HTTPException(404,"反馈不存在")
-    existing=db.scalar(select(RagEvaluationCase).where(RagEvaluationCase.source_feedback_id==feedback_id))
+    lookup = select(RagEvaluationCase).where(
+        RagEvaluationCase.project_id == project_id, RagEvaluationCase.source_feedback_id == feedback_id,
+    )
+    existing = db.scalar(lookup)
     if existing:
         return _row(existing)
     correct_values=[
@@ -450,12 +497,25 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
     if correct_values:
         assertions.append({"assertion_type":"required_terms","expected":correct_values})
     execution_metadata=feedback_item.execution_metadata_json or {}
+    log_id = execution_metadata.get("feedback_retrieval_log_id")
+    search = None
+    retrieval_context = {}
+    if log_id and not model_log:
+        search = _feedback_search(db, project_id, log_id, feedback_item.target_id, feedback_item.created_by)
+        retrieval_context["knowledge_types"] = search.filters_json.get("knowledge_types") or []
+        if feedback_item.rating == "incorrect":
+            retrieval_context["rejected_unit_id"] = feedback_item.target_id
     item=RagEvaluationCase(
         project_id=project_id,
         institution_id=project.institution_id,
         case_name=f"反馈回归 #{feedback_item.id} {feedback_item.target_type}",
         case_type="feedback_regression",
-        query_text=(feedback_item.comment or f"回归 {feedback_item.target_type}:{feedback_item.target_id}").strip(),
+        query_text=search.query_text if search else (
+            feedback_item.comment or f"回归 {feedback_item.target_type}:{feedback_item.target_id}").strip(),
+        target_field_id=search.target_field_id if search else None,
+        scenario_id=search.scenario_id if search else None,
+        expected_knowledge_unit_ids_json=(
+            [feedback_item.target_id] if search and feedback_item.rating == "correct" else []),
         expected_source_system=feedback_item.correct_source_system,
         expected_table_name=feedback_item.correct_table_name,
         expected_field_name=feedback_item.correct_field_name,
@@ -467,6 +527,7 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
         execution_kind=feedback_item.execution_kind,
         output_hash=feedback_item.output_hash,
         input_context_json={
+            **retrieval_context,
             "context_hash":execution_metadata.get("context_hash"),
             "context_budget":execution_metadata.get("context_budget"),
             "context_complete":execution_metadata.get("context_complete"),
@@ -483,7 +544,19 @@ def feedback_to_evaluation_case(project_id:int,feedback_id:int,principal:Current
         enabled=True,
         created_by=principal.username,
     )
-    db.add(item);db.commit();db.refresh(item);return _row(item)
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(lookup)
+        if existing is None:
+            raise
+        return _row(existing)
+    db.refresh(item)
+    return _row(item)
+
+
 @router.get("/prompt-versions")
 def prompt_versions(principal:CurrentPrincipal,db:Session=Depends(get_db)):
     if not PermissionService(db,principal).is_platform_admin():raise HTTPException(403,"需要平台管理员操作")
@@ -503,7 +576,7 @@ def _prompt_version(item):
             "activation": "latest_enabled_by_prompt_key",
             "system_prompt": "effective",
             "user_prompt_template": "read_only_not_rendered",
-            "note": "当前版本记录仅供技术查看；编辑、测试、发布和回滚尚未开放。",
+            "note": "版本记录只读。保存新草稿后可模拟试跑，发布和回滚均生成新版本。",
         },
     }
 def _document(item):return {key:value for key,value in _row(item).items() if key not in {"storage_path","error_message"}}

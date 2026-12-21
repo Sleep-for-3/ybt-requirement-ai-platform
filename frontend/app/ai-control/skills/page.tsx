@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useProjectWorkspace } from "@/components/ProjectContext";
+import { useNavigationAccess } from "@/components/AppShell";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { SkillValidationDetail } from "@/components/SkillValidationDetail";
@@ -41,10 +42,11 @@ function initialContent(model = 0, task = "lineage_edge_explanation"): Content {
 }
 
 export default function Page() {
+  const access = useNavigationAccess();
   const { selectedProject } = useProjectWorkspace();
   return <main><WorkspaceHeader title="智能能力配置中心" meta="范围配置 · 测试门禁 · 独立审批"/>
     <div className="mx-auto max-w-6xl space-y-4 p-4 lg:p-6">
-      <p className="text-sm text-slate-600">先保存草稿与测试用例，再运行确定性及对应模型测试，通过后提交独立审批。发布后固定版本绑定到所选配置范围。<Link className="ml-2 underline" href="/prompt-versions">查看兼容提示词记录</Link></p>
+      <p className="text-sm text-slate-600">先保存草稿与测试用例，再运行确定性及对应模型测试，通过后提交独立审批。发布后固定版本绑定到所选配置范围。{access?.canViewPromptVersions && <Link className="ml-2 underline" href="/prompt-versions">查看兼容提示词记录</Link>}</p>
       {selectedProject?.institution_id ? <ScopeWorkspace key={`${selectedProject.institution_id}:${selectedProject.id}`} institutionId={selectedProject.institution_id} projectId={selectedProject.id}/> : <p className="panel p-4">请先选择已归属机构的项目。</p>}
     </div></main>;
 }

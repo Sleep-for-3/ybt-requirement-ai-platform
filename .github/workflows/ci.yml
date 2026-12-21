@@ -49,6 +49,9 @@ jobs:
       - name: RAG snapshot integrity
         working-directory: backend
         run: python scripts/rag_regression.py check ../docs/evaluation/rag-upgrade-20261113/dataset.json
+      - name: Business accuracy dataset and verified report contract
+        working-directory: backend
+        run: python -m pytest -q tests/test_business_accuracy.py tests/test_business_accuracy_replay.py tests/test_business_accuracy_reviews.py
 
   production-auth-isolation:
     runs-on: ubuntu-latest
@@ -79,7 +82,53 @@ jobs:
           python -m pip check
       - name: Production auth and isolation smoke tests
         working-directory: backend
-        run: python -m pytest -q tests/test_release_hardening.py
+        run: python -m pytest -q tests/test_release_hardening.py tests/test_permission_matrix.py
+
+  postgres-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ybt
+          POSTGRES_PASSWORD: ybt
+          POSTGRES_DB: ybt_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ybt -d ybt_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      ENVIRONMENT: test
+      AUTH_MODE: optional
+      APP_SECRET_KEY: ci-pg-app-secret
+      JWT_SECRET_KEY: ci-pg-jwt-secret-with-at-least-32-characters
+      DATABASE_URL: postgresql+psycopg://ybt:ybt@127.0.0.1:5432/ybt_test
+      TEST_DATABASE_URL: postgresql+psycopg://ybt:ybt@127.0.0.1:5432/ybt_test
+      STORAGE_PROVIDER: local
+      STORAGE_DIR: /tmp/ybt-ci-pg-storage
+      TASK_QUEUE_PROVIDER: inline
+      VECTOR_STORE_PROVIDER: mock
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: mock
+      LINEAGE_GIT_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock.txt
+      - name: Install backend dependencies (locked pins)
+        run: |
+          python -m pip install --disable-pip-version-check -r backend/requirements.lock.txt
+          python -m pip check
+      - name: PostgreSQL 16 compatibility tests (catalog search, datetime, concurrency, RBAC)
+        working-directory: backend
+        run: python -m pytest -q tests/test_postgres_compatibility.py tests/test_permission_matrix.py tests/test_draft_generation_async_jobs.py
 
   migrations:
     runs-on: ubuntu-latest

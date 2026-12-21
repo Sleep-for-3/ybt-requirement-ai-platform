@@ -1,0 +1,2141 @@
+{
+  "schema": "business-accuracy-v1",
+  "dataset_version": "business-accuracy-ybt-p9-20261217-v1",
+  "dataset_sha256": "e09299e6c7c6ac7392cfd47e3fee1aac929102828cfb15cefcd6d4a265b224bf",
+  "label_status": "business_verified",
+  "truth_level": "VERIFIED",
+  "case_count": 60,
+  "observed_case_count": 60,
+  "not_run_case_ids": [],
+  "category_counts": {
+    "field_definition": 20,
+    "metric_definition": 20,
+    "regulatory_clause": 20
+  },
+  "project_counts": {
+    "ybt-p9-t51": 60
+  },
+  "status_counts": {
+    "grounded": 52,
+    "needs_confirmation": 8
+  },
+  "metrics": {
+    "top5_recall": {
+      "metric": "top5_recall",
+      "numerator": 69,
+      "denominator": 69,
+      "ratio": 1.0
+    },
+    "top1_hit_rate": {
+      "metric": "top1_hit_rate",
+      "numerator": 60,
+      "denominator": 60,
+      "ratio": 1.0
+    },
+    "citation_support_rate": {
+      "metric": "citation_support_rate",
+      "numerator": 68,
+      "denominator": 68,
+      "ratio": 1.0
+    },
+    "answer_correctness": {
+      "metric": "answer_correctness",
+      "numerator": 52,
+      "denominator": 60,
+      "ratio": 0.8667
+    }
+  },
+  "category_metrics": {
+    "regulatory_clause": {
+      "case_count": 20,
+      "observed_case_count": 20,
+      "status_counts": {
+        "grounded": 15,
+        "needs_confirmation": 5
+      },
+      "metrics": {
+        "top5_recall": {
+          "metric": "top5_recall",
+          "numerator": 29,
+          "denominator": 29,
+          "ratio": 1.0
+        },
+        "top1_hit_rate": {
+          "metric": "top1_hit_rate",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "citation_support_rate": {
+          "metric": "citation_support_rate",
+          "numerator": 28,
+          "denominator": 28,
+          "ratio": 1.0
+        },
+        "answer_correctness": {
+          "metric": "answer_correctness",
+          "numerator": 15,
+          "denominator": 20,
+          "ratio": 0.75
+        }
+      },
+      "answer_scoring_coverage": {
+        "metric": "answer_scoring_coverage",
+        "numerator": 20,
+        "denominator": 20,
+        "ratio": 1.0
+      }
+    },
+    "field_definition": {
+      "case_count": 20,
+      "observed_case_count": 20,
+      "status_counts": {
+        "grounded": 20
+      },
+      "metrics": {
+        "top5_recall": {
+          "metric": "top5_recall",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "top1_hit_rate": {
+          "metric": "top1_hit_rate",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "citation_support_rate": {
+          "metric": "citation_support_rate",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "answer_correctness": {
+          "metric": "answer_correctness",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        }
+      },
+      "answer_scoring_coverage": {
+        "metric": "answer_scoring_coverage",
+        "numerator": 20,
+        "denominator": 20,
+        "ratio": 1.0
+      }
+    },
+    "metric_definition": {
+      "case_count": 20,
+      "observed_case_count": 20,
+      "status_counts": {
+        "grounded": 17,
+        "needs_confirmation": 3
+      },
+      "metrics": {
+        "top5_recall": {
+          "metric": "top5_recall",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "top1_hit_rate": {
+          "metric": "top1_hit_rate",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "citation_support_rate": {
+          "metric": "citation_support_rate",
+          "numerator": 20,
+          "denominator": 20,
+          "ratio": 1.0
+        },
+        "answer_correctness": {
+          "metric": "answer_correctness",
+          "numerator": 17,
+          "denominator": 20,
+          "ratio": 0.85
+        }
+      },
+      "answer_scoring_coverage": {
+        "metric": "answer_scoring_coverage",
+        "numerator": 20,
+        "denominator": 20,
+        "ratio": 1.0
+      }
+    }
+  },
+  "answer_scoring_coverage": {
+    "metric": "answer_scoring_coverage",
+    "numerator": 60,
+    "denominator": 60,
+    "ratio": 1.0
+  },
+  "thresholds": {
+    "top5_recall": 0.9,
+    "top1_hit_rate": 0.7,
+    "citation_support_rate": 0.9,
+    "answer_correctness": 0.85
+  },
+  "threshold_results": {
+    "top5_recall": {
+      "threshold": 0.9,
+      "ratio": 1.0,
+      "passed": true
+    },
+    "top1_hit_rate": {
+      "threshold": 0.7,
+      "ratio": 1.0,
+      "passed": true
+    },
+    "citation_support_rate": {
+      "threshold": 0.9,
+      "ratio": 1.0,
+      "passed": true
+    },
+    "answer_correctness": {
+      "threshold": 0.85,
+      "ratio": 0.8667,
+      "passed": true
+    }
+  },
+  "acceptance_gates": {
+    "business_verified_labels": true,
+    "all_cases_executed": true,
+    "all_answers_scored": true,
+    "all_metric_thresholds_passed": true
+  },
+  "all_thresholds_passed": true,
+  "details": [
+    {
+      "case_id": "RC-01-E010001-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "21",
+        "22",
+        "214",
+        "87",
+        "52"
+      ],
+      "expected_evidence_ids": [
+        "21"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-02-E010001-QA",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "22",
+        "52",
+        "87",
+        "21",
+        "43"
+      ],
+      "expected_evidence_ids": [
+        "22"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-03-E010002-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "23",
+        "24",
+        "53",
+        "88",
+        "215"
+      ],
+      "expected_evidence_ids": [
+        "23"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-04-E010002-QA",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "24",
+        "23",
+        "53",
+        "88",
+        "43"
+      ],
+      "expected_evidence_ids": [
+        "24"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-05-E010003-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "26",
+        "25",
+        "54",
+        "89",
+        "180"
+      ],
+      "expected_evidence_ids": [
+        "25",
+        "26"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-06-E010004-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "28",
+        "27",
+        "90",
+        "55",
+        "22"
+      ],
+      "expected_evidence_ids": [
+        "27",
+        "28"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-07-E010005-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "29",
+        "30",
+        "91",
+        "218",
+        "56"
+      ],
+      "expected_evidence_ids": [
+        "29"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "RC-08-E010005-QA",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "30",
+        "29",
+        "200",
+        "182",
+        "91"
+      ],
+      "expected_evidence_ids": [
+        "30"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-09-E010007-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "31",
+        "32",
+        "92",
+        "57",
+        "42"
+      ],
+      "expected_evidence_ids": [
+        "31"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "RC-10-E010008-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "34",
+        "33",
+        "93",
+        "220",
+        "202"
+      ],
+      "expected_evidence_ids": [
+        "33",
+        "34"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-11-E010009-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "35",
+        "36",
+        "59",
+        "94",
+        "76"
+      ],
+      "expected_evidence_ids": [
+        "35"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-12-E010010-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "38",
+        "37",
+        "231",
+        "102",
+        "60"
+      ],
+      "expected_evidence_ids": [
+        "37",
+        "38"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-13-E010011-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "40",
+        "39",
+        "95",
+        "222",
+        "61"
+      ],
+      "expected_evidence_ids": [
+        "39",
+        "40"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-14-E010012-ORIG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "41",
+        "62",
+        "96",
+        "223",
+        "37"
+      ],
+      "expected_evidence_ids": [
+        "41"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-15-E010013-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "43",
+        "42",
+        "63",
+        "97",
+        "224"
+      ],
+      "expected_evidence_ids": [
+        "42",
+        "43"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-16-E010014-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "44",
+        "64",
+        "45",
+        "207",
+        "225"
+      ],
+      "expected_evidence_ids": [
+        "44",
+        "45"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "RC-17-E010015-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "47",
+        "46",
+        "99",
+        "65",
+        "208"
+      ],
+      "expected_evidence_ids": [
+        "46",
+        "47"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-18-E010018-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "49",
+        "48",
+        "66",
+        "100",
+        "227"
+      ],
+      "expected_evidence_ids": [
+        "48",
+        "49"
+      ],
+      "expected_evidence_count": 2,
+      "top5_recall_hits": 2,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 2,
+      "citation_support_hits": 2,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 2,
+        "denominator": 2,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "RC-19-LOAN-BAL-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "18",
+        "31",
+        "30",
+        "34",
+        "29"
+      ],
+      "expected_evidence_ids": [
+        "18"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "RC-20-LOAN-STATUS-REG",
+      "category": "regulatory_clause",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "19",
+        "34",
+        "50",
+        "18",
+        "47"
+      ],
+      "expected_evidence_ids": [
+        "19"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "FD-01-E010001",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "52",
+        "87",
+        "214",
+        "69",
+        "21"
+      ],
+      "expected_evidence_ids": [
+        "52"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-02-E010002",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "53",
+        "24",
+        "88",
+        "70",
+        "215"
+      ],
+      "expected_evidence_ids": [
+        "53"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-03-E010003",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "54",
+        "89",
+        "25",
+        "52",
+        "57"
+      ],
+      "expected_evidence_ids": [
+        "54"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-04-E010004",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "55",
+        "90",
+        "27",
+        "28",
+        "52"
+      ],
+      "expected_evidence_ids": [
+        "55"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-05-E010005",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "56",
+        "91",
+        "73",
+        "218",
+        "200"
+      ],
+      "expected_evidence_ids": [
+        "56"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-06-E010007",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "57",
+        "92",
+        "52",
+        "54",
+        "31"
+      ],
+      "expected_evidence_ids": [
+        "57"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-07-E010008",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "58",
+        "33",
+        "93",
+        "75",
+        "220"
+      ],
+      "expected_evidence_ids": [
+        "58"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-08-E010009",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "59",
+        "94",
+        "35",
+        "76",
+        "221"
+      ],
+      "expected_evidence_ids": [
+        "59"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-09-E010010",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "60",
+        "102",
+        "37",
+        "86",
+        "231"
+      ],
+      "expected_evidence_ids": [
+        "60"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-10-E010011",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "61",
+        "39",
+        "95",
+        "77",
+        "40"
+      ],
+      "expected_evidence_ids": [
+        "61"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-11-E010012",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "62",
+        "41",
+        "96",
+        "78",
+        "223"
+      ],
+      "expected_evidence_ids": [
+        "62"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-12-E010013",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "63",
+        "97",
+        "42",
+        "43",
+        "79"
+      ],
+      "expected_evidence_ids": [
+        "63"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-13-E010014",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "64",
+        "44",
+        "98",
+        "80",
+        "225"
+      ],
+      "expected_evidence_ids": [
+        "64"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-14-E010015",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "65",
+        "46",
+        "99",
+        "226",
+        "208"
+      ],
+      "expected_evidence_ids": [
+        "65"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-15-E010018",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "66",
+        "48",
+        "100",
+        "49",
+        "82"
+      ],
+      "expected_evidence_ids": [
+        "66"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-16-E010016",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "67",
+        "101",
+        "50",
+        "53",
+        "54"
+      ],
+      "expected_evidence_ids": [
+        "67"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-17-E010017",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "68",
+        "51",
+        "85",
+        "230",
+        "212"
+      ],
+      "expected_evidence_ids": [
+        "68"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-18-DUEBILL-NO",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "20",
+        "24",
+        "23",
+        "68",
+        "51"
+      ],
+      "expected_evidence_ids": [
+        "20"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-19-E010016-DEF",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "50",
+        "67",
+        "101",
+        "83",
+        "228"
+      ],
+      "expected_evidence_ids": [
+        "50"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "FD-20-E010017-DEF",
+      "category": "field_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "51",
+        "68",
+        "230",
+        "85",
+        "212"
+      ],
+      "expected_evidence_ids": [
+        "51"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-01-DEBIT-E010001",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "178",
+        "196",
+        "214",
+        "180",
+        "183"
+      ],
+      "expected_evidence_ids": [
+        "178"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-02-DEBIT-E010002",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "179",
+        "197",
+        "215",
+        "23",
+        "24"
+      ],
+      "expected_evidence_ids": [
+        "179"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-03-DEBIT-E010005",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "182",
+        "200",
+        "218",
+        "29",
+        "56"
+      ],
+      "expected_evidence_ids": [
+        "182"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-04-DEBIT-E010008",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "184",
+        "202",
+        "220",
+        "33",
+        "34"
+      ],
+      "expected_evidence_ids": [
+        "184"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-05-DEBIT-E010009",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "185",
+        "203",
+        "36",
+        "221",
+        "35"
+      ],
+      "expected_evidence_ids": [
+        "185"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-06-DEBIT-SFJJGDM",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "193",
+        "211",
+        "229",
+        "179",
+        "84"
+      ],
+      "expected_evidence_ids": [
+        "193"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-07-DEBIT-E010010",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "195",
+        "213",
+        "231",
+        "37",
+        "60"
+      ],
+      "expected_evidence_ids": [
+        "195"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-08-CREDIT-E010001",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "196",
+        "178",
+        "214",
+        "22",
+        "198"
+      ],
+      "expected_evidence_ids": [
+        "196"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-09-CREDIT-E010002",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "197",
+        "179",
+        "215",
+        "88",
+        "23"
+      ],
+      "expected_evidence_ids": [
+        "197"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "MD-10-CREDIT-E010003",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "198",
+        "180",
+        "216",
+        "196",
+        "203"
+      ],
+      "expected_evidence_ids": [
+        "198"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-11-CREDIT-E010007",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "201",
+        "183",
+        "219",
+        "196",
+        "57"
+      ],
+      "expected_evidence_ids": [
+        "201"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-12-CREDIT-E010014",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "207",
+        "189",
+        "225",
+        "44",
+        "45"
+      ],
+      "expected_evidence_ids": [
+        "207"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-13-CREDIT-E010015",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "208",
+        "190",
+        "226",
+        "46",
+        "99"
+      ],
+      "expected_evidence_ids": [
+        "208"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-14-CREDIT-E010017",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "212",
+        "194",
+        "230",
+        "51",
+        "68"
+      ],
+      "expected_evidence_ids": [
+        "212"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-15-WM-E010001",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "214",
+        "196",
+        "178",
+        "21",
+        "216"
+      ],
+      "expected_evidence_ids": [
+        "214"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-16-WM-E010002",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "215",
+        "23",
+        "197",
+        "179",
+        "24"
+      ],
+      "expected_evidence_ids": [
+        "215"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    },
+    {
+      "case_id": "MD-17-WM-E010011",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "222",
+        "204",
+        "186",
+        "40",
+        "39"
+      ],
+      "expected_evidence_ids": [
+        "222"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-18-WM-E010012",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "223",
+        "205",
+        "187",
+        "41",
+        "96"
+      ],
+      "expected_evidence_ids": [
+        "223"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-19-WM-E010013",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "grounded",
+      "retrieved_evidence_ids": [
+        "224",
+        "206",
+        "42",
+        "188",
+        "97"
+      ],
+      "expected_evidence_ids": [
+        "224"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": true
+    },
+    {
+      "case_id": "MD-20-WM-E010018",
+      "category": "metric_definition",
+      "project_key": "ybt-p9-t51",
+      "status": "needs_confirmation",
+      "retrieved_evidence_ids": [
+        "227",
+        "49",
+        "209",
+        "48",
+        "191"
+      ],
+      "expected_evidence_ids": [
+        "227"
+      ],
+      "expected_evidence_count": 1,
+      "top5_recall_hits": 1,
+      "top5_recall": 1.0,
+      "top1_hit": true,
+      "required_citation_count": 1,
+      "citation_support_hits": 1,
+      "citation_support": {
+        "metric": "case_citation_support",
+        "numerator": 1,
+        "denominator": 1,
+        "ratio": 1.0
+      },
+      "answer_label_available": true,
+      "answer_attempted": true,
+      "answer_scored": true,
+      "answer_correct": false
+    }
+  ]
+}

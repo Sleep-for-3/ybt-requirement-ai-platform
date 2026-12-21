@@ -32,6 +32,7 @@ class SnapshotCase:
         "id", "query_text", "enabled", "target_field_id", "scenario_id",
         "expected_knowledge_unit_ids_json", "expected_source_system",
         "expected_table_name", "expected_field_name", "expected_answer_keywords_json",
+        "knowledge_types", "rejected_unit_id",
     )
 
     def __init__(self, data: dict):
@@ -40,6 +41,8 @@ class SnapshotCase:
         self.enabled = bool(data.get("enabled", True))
         self.target_field_id = data.get("target_field_id")
         self.scenario_id = data.get("scenario_id")
+        self.knowledge_types = data.get("knowledge_types") or []
+        self.rejected_unit_id = data.get("rejected_unit_id")
         self.expected_knowledge_unit_ids_json = list(data.get("expected_knowledge_units") or [])
         self.expected_source_system = data.get("expected_source_system")
         self.expected_table_name = data.get("expected_table_name")
@@ -67,6 +70,10 @@ def build_dataset_snapshot(cases) -> dict:
         return getattr(case, attr, default)
 
     ordered = sorted(cases, key=sort_key)
+    def retrieval_context(case):
+        context = read(case, "input_context_json") or {}
+        return {key: context[key] for key in ("knowledge_types", "rejected_unit_id") if context.get(key)}
+
     return {
         "schema": DATASET_VERSION_SCHEMA,
         "cases": [
@@ -76,6 +83,7 @@ def build_dataset_snapshot(cases) -> dict:
                 "enabled": bool(read(case, "enabled", True)),
                 "target_field_id": read(case, "target_field_id"),
                 "scenario_id": read(case, "scenario_id"),
+                **retrieval_context(case),
                 "expected_knowledge_units": sorted(
                     read(case, "expected_knowledge_unit_ids_json", []) or []),
                 "expected_source_system": read(case, "expected_source_system"),
@@ -164,20 +172,27 @@ async def run_evaluation(db, run):
                 # C06: always pass the run's selection explicitly. ``None`` means "no explicit
                 # selection", in which case the resolved profile id is still recorded below.
                 model_profile_id=run.model_profile_id,
+                **({"knowledge_types": case.knowledge_types} if case.knowledge_types else {}),
             )
             retrieval_log = db.get(RetrievalLog, answer["retrieval_log_id"])
             retrieved = list(retrieval_log.result_ids_json or []) if retrieval_log else []
-            expected = list(case.expected_knowledge_unit_ids_json or [])
+            expected = set(case.expected_knowledge_unit_ids_json or [])
             recall_5 = _recall(retrieved[:5], expected)
             recall_10 = _recall(retrieved[:10], expected)
             ranks = [index for index, item in enumerate(retrieved, 1) if item in expected]
+            top1_hit = 1.0 if expected and retrieved and retrieved[0] in expected else 0.0
             reciprocal_rank = 1 / min(ranks) if ranks else 0.0
             # C07: distinguish **retrieval quality** from **generation availability** and from
             # **answer quality**. A degraded answer (model unavailable) still has valid retrieval
             # metrics, but it must never be scored as a successful, correct answer: matching
             # keywords inside the degraded boilerplate does not prove a generated answer is right.
             answer_status = str(answer.get("answer_status") or "grounded")
-            generation_available = answer_status == "grounded"
+            if answer_status in {"failed", "error"}:
+                answer_status = "error"
+                failed_query_count += 1
+            generation_available = answer_status == "grounded" and bool(str(answer.get("answer") or "").strip())
+            if not generation_available and answer_status == "grounded":
+                answer_status = "degraded"
             # R04: 回答代理与证据/引文质量必须分开计算。
             # 旧实现把“回答文本 + 引文”拼成一个 evidence_text 去算关键词覆盖，所以
             # 一个回答“请确认其他业务”（不含预期“余额”）只要引文含“余额”就拿满分。
@@ -202,15 +217,12 @@ async def run_evaluation(db, run):
                 1.0 if answer["citations"] and not answer["unsupported_claims"] else 0.0
             )
             if generation_available:
-                answer_correctness = (
-                    keyword_coverage * 0.7 + citation_coverage * 0.3
-                    if keywords else (groundedness * 0.7 + citation_coverage * 0.3)
-                )
+                answer_correctness = keyword_coverage if keywords else groundedness
             else:
-                # No generated answer -> no answer-quality score. Retrieval metrics below stay intact.
                 answer_correctness = 0.0
                 groundedness = 0.0
-                degraded_query_count += 1
+                if answer_status != "error":
+                    degraded_query_count += 1
             total_latency_ms = max(0, int((time.perf_counter() - started) * 1000))
             retrieval_latency_ms = retrieval_log.latency_ms if retrieval_log else total_latency_ms
             answer_latency_ms = max(0, total_latency_ms - retrieval_latency_ms)
@@ -272,6 +284,13 @@ async def run_evaluation(db, run):
                 citation_support_metrics.append(support_metrics)
             execution_metadata = _merge_execution_metadata(answer, answer_status)
             execution_metadata.update(judge_metadata)
+            execution_metadata["answer_correctness"] = answer_correctness
+            execution_metadata["retrieval_labelled"] = bool(expected)
+            if case.rejected_unit_id and retrieval_log:
+                execution_metadata["rejected_unit_id"] = case.rejected_unit_id
+                execution_metadata["rejected_unit_rank"] = (
+                    retrieved.index(case.rejected_unit_id) + 1 if case.rejected_unit_id in retrieved else None
+                )
             db.add(RagEvaluationResult(
                 evaluation_run_id=run.id,
                 evaluation_case_id=case.id,
@@ -291,8 +310,10 @@ async def run_evaluation(db, run):
                 execution_metadata_json=execution_metadata,
             ))
             metrics.append({
+                "retrieval_labelled": bool(expected),
                 "recall_at_5": recall_5,
                 "recall_at_10": recall_10,
+                "top1_hit": top1_hit,
                 "reciprocal_rank": reciprocal_rank,
                 "source_hit": float(source_hit),
                 "table_hit": float(table_hit),
@@ -331,7 +352,8 @@ async def run_evaluation(db, run):
                 latency_ms=max(0, int((time.perf_counter() - started) * 1000)),
                 error_message=f"{type(exc).__name__}: evaluation query failed",
                 # C07: a failed query also has no generated answer; record why.
-                execution_metadata_json={"answer_status": "error",
+                execution_metadata_json={"answer_status": "error", "answer_correctness": 0.0,
+                                         "retrieval_labelled": bool(case.expected_knowledge_unit_ids_json),
                                          "degraded_reason": type(exc).__name__},
             ))
         db.commit()
@@ -351,11 +373,12 @@ async def run_evaluation(db, run):
         "error": failed_query_count,
     }
     answer_latencies = [item["answer_latency_ms"] for item in metrics]
+    labelled = [item for item in metrics if item["retrieval_labelled"]]
     summary_metrics = {
         "case_count": len(cases),
         # C07: denominators are explicit so a partially-degraded run cannot look perfect.
         "successful_query_count": sum(1 for item in metrics if item["generation_available"] == 1.0),
-        "retrieval_only_query_count": sum(1 for item in metrics if item["generation_available"] == 0.0),
+        "retrieval_only_query_count": sum(1 for item in metrics if item["generation_available"] == 0.0 and item["answer_status"] != "error"),
         "degraded_query_count": degraded_query_count,
         "failed_query_count": failed_query_count,
         "answer_coverage_denominator": len(cases),
@@ -366,25 +389,23 @@ async def run_evaluation(db, run):
         "actual_chat_model": run.retrieval_config_json.get("chat_model"),
         "actual_chat_profile_id": run.retrieval_config_json.get("chat_profile_id"),
         "metric_notes": {
-            "retrieval_metrics": "检索质量：覆盖全部已执行查询（含降级），降级不代表检索失败",
+            "retrieval_metrics": f"召回率和平均倒数排名按有预期知识条目的已检索样本计算，共 {len(labelled)} 条",
             "groundedness": "回答代理：仅在有生成回答的样本上求均值；降级/异常样本记为不适用",
-            "answer_correctness": "回答代理：关键词覆盖×0.7 + 引文覆盖×0.3，仅在生成成功样本上求均",
+            "answer_correctness": "回答正确率按生成成功的正文关键词覆盖率计算，未指定关键词时采用依据充分度",
             "keyword_coverage": "回答代理：预期关键词在**回答文本**中的命中率（不含引文）",
             "evidence_keyword_coverage": "证据代理：预期关键词在**引文**中的命中率（单列，不作为回答正确率）",
             "not_expert_accuracy": "以上均为代理指标，不等于银行专家判定的业务正确率",
         },
-        "recall_at_5": _average(metrics, "recall_at_5"),
-        "recall_at_10": _average(metrics, "recall_at_10"),
-        "mrr": _average(metrics, "reciprocal_rank"),
+        "recall_at_5": _average(labelled, "recall_at_5") if labelled else None,
+        "recall_at_10": _average(labelled, "recall_at_10") if labelled else None,
+        "top1_hit_rate": _average(labelled, "top1_hit") if labelled else None,
+        "mrr": _average(labelled, "reciprocal_rank") if labelled else None,
         "source_hit_rate": _average(metrics, "source_hit"),
         "table_hit_rate": _average(metrics, "table_hit"),
         "field_hit_rate": _average(metrics, "field_hit"),
         "citation_coverage": _average(metrics, "citation_coverage"),
         "groundedness": _average(
             [item for item in metrics if item["generation_available"] == 1.0], "groundedness"),
-        # C07: answer-quality averages are over **generated** answers only; the retrieval metrics
-        # above stay over every executed query (retrieval quality is still valid when generation
-        # degrades, so it must not be flattened to 0).
         "answer_correctness": _average(
             [item for item in metrics if item["generation_available"] == 1.0], "answer_correctness"),
         "answer_correctness_denominator": sum(
@@ -499,8 +520,8 @@ def _indexing_throughput(index) -> float:
     return round(index.indexed_count / elapsed, 3)
 
 
-def _recall(retrieved: list[int], expected: list[int]) -> float:
-    return len(set(retrieved) & set(expected)) / len(expected) if expected else 1.0
+def _recall(retrieved: list[int], expected: set[int]) -> float:
+    return len(set(retrieved) & expected) / len(expected) if expected else 0.0
 
 
 def _expected_hit(text: str, expected: str | None, ranks: list[int]) -> bool:

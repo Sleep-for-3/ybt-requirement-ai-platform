@@ -2,7 +2,7 @@ from collections.abc import Iterator
 import os
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 # A developer's ignored ``backend/.env`` may intentionally enable the real
@@ -51,8 +51,40 @@ def reset_rate_limit_state() -> Iterator[None]:
         _rate_windows.clear()
 
 
+_PG_ENGINES: dict[str, object] = {}
+
+
 @pytest.fixture()
 def db_session() -> Iterator[Session]:
+    """Provide an isolated database session.
+
+    Defaults to in-memory SQLite for fast unit tests. When ``TEST_DATABASE_URL`` is set
+    (for example in the CI PostgreSQL 16 compatibility job), binds directly to that
+    database, creates schema once per process, and truncates tables cleanly between tests
+    so PostgreSQL dialect, datetime/timezone, and transaction concurrency behavior are
+    exercised fast and deterministically (P1-4).
+    """
+    test_url = (os.environ.get("TEST_DATABASE_URL") or "").strip()
+    if test_url:
+        engine = _PG_ENGINES.get(test_url)
+        if engine is None:
+            engine = create_engine(test_url, pool_pre_ping=True)
+            Base.metadata.create_all(engine)
+            _PG_ENGINES[test_url] = engine
+        SessionLocal = sessionmaker(bind=engine)
+        session = SessionLocal()
+        try:
+            yield session
+        finally:
+            session.rollback()
+            session.close()
+            table_names = [table.name for table in reversed(Base.metadata.sorted_tables)]
+            if table_names:
+                quoted = ", ".join(f'"{name}"' for name in table_names)
+                with engine.begin() as conn:
+                    conn.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
+        return
+
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
@@ -62,3 +94,4 @@ def db_session() -> Iterator[Session]:
     finally:
         session.close()
         Base.metadata.drop_all(engine)
+        engine.dispose()

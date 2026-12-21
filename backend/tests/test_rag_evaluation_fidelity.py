@@ -489,8 +489,7 @@ def test_r04_仅引文命中不得取得回答满分(env, monkeypatch):
         # 回答代理：回答文本不含“余额” → 0；证据代理：引文含“余额” → 1。
         assert metrics["keyword_coverage"] == 0.0, metrics["keyword_coverage"]
         assert metrics["evidence_keyword_coverage"] == 1.0, metrics["evidence_keyword_coverage"]
-        # 回答正确率代理不得因引文命中而虚高（只剩引文覆盖 0.3 权重）。
-        assert metrics["answer_correctness"] < 1.0, metrics["answer_correctness"]
+        assert metrics["answer_correctness"] == 0.0, metrics["answer_correctness"]
         assert metrics["answer_correctness_denominator"] == 1, metrics
 
 
@@ -650,3 +649,90 @@ def test_r05_运行后修改用例不影响该运行且版本可从快照重算(
         assert completed.retrieval_config_json["dataset_snapshot"] == snapshot
         # 而行本身已经变了（证明本用例确实改了库）。
         assert rag_evaluator._dataset_version(rows) != recorded
+
+@pytest.mark.parametrize("rejected, rank", [(7, 1), (8, None)])
+def test_feedback_replays_filtered_search_and_tracks_rejected_hit(env, monkeypatch, rejected, rank):
+    async def answer(db, project_id, query, **kwargs):
+        assert kwargs["knowledge_types"] == ["regulatory_qa"]
+        return _answer_payload(db, query, {**kwargs, "project_id": project_id},
+                               unit_id=7, answer="余额", status="grounded")
+
+    with env() as db:
+        _profiles(db, count=1)
+        project_id, run = _seed_run(db, cases=[])
+        context = {"knowledge_types": ["regulatory_qa"], "rejected_unit_id": rejected}
+        db.add(_case(project_id, 1, expected_knowledge_unit_ids_json=[], input_context_json=context))
+        db.commit()
+        monkeypatch.setattr(rag_evaluator, "grounded_answer", answer)
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        assert metrics["recall_at_5"] is None and metrics["mrr"] is None
+        result = db.scalar(select(RagEvaluationResult))
+        assert result.execution_metadata_json["rejected_unit_id"] == rejected
+        assert result.execution_metadata_json["rejected_unit_rank"] == rank
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+def test_retrieval_averages_require_labels(env, monkeypatch, labelled):
+    with env() as db:
+        _profiles(db, count=1)
+        project_id, run = _seed_run(db, cases=[1] if labelled else [])
+        db.add(_case(project_id, 2, expected_knowledge_unit_ids_json=[]))
+        db.commit()
+        _install_fake_answer(monkeypatch, status="grounded", answer="正文没有对应术语")
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        assert metrics["mrr"] == (1.0 if labelled else None)
+        assert metrics["recall_at_5"] == metrics["recall_at_10"] == (1.0 if labelled else None)
+        assert metrics["top1_hit_rate"] == (1.0 if labelled else None)
+        assert metrics["answer_correctness"] == 0.0
+        assert metrics["evidence_keyword_coverage"] == 1.0
+
+
+def test_top1_hit_rate_distinguishes_rank_one_from_rank_two(env, monkeypatch):
+    async def answer(db, project_id, query, **kwargs):
+        log = RetrievalLog(
+            project_id=project_id,
+            query_text=query,
+            query_type=kwargs["retrieval_mode"],
+            filters_json={},
+            retrieval_strategy=kwargs["retrieval_mode"],
+            keyword_result_count=2,
+            vector_result_count=2,
+            final_result_count=2,
+            result_ids_json=[99, 1],
+            latency_ms=5,
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+        return {
+            "retrieval_log_id": log.id,
+            "answer": "命中排第二位的依据",
+            "citations": [{"knowledge_unit_id": 1, "quoted_content": "命中"}],
+            "unsupported_claims": [],
+            "open_questions": [],
+            "answer_status": "grounded",
+            "degraded_reason": None,
+            "execution_metadata": {"model_profile_id": kwargs.get("model_profile_id")},
+        }
+
+    with env() as db:
+        _profiles(db, count=1)
+        _, run = _seed_run(db, cases=[1], profile_id=None)
+        monkeypatch.setattr(rag_evaluator, "grounded_answer", answer)
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        assert metrics["recall_at_5"] == 1.0
+        assert metrics["mrr"] == 0.5
+        assert metrics["top1_hit_rate"] == 0.0
+
+
+@pytest.mark.parametrize("status", ["degraded", "needs_confirmation", "failed"])
+def test_unavailable_generation_never_scores_body_matches(env, monkeypatch, status):
+    with env() as db:
+        _profiles(db, count=1)
+        _, run = _seed_run(db, cases=[1])
+        _install_fake_answer(monkeypatch, status=status, answer="余额")
+        metrics = asyncio.run(rag_evaluator.run_evaluation(db, run)).summary_metrics_json
+        result = db.scalar(select(RagEvaluationResult))
+        assert result.execution_metadata_json["answer_correctness"] == 0.0
+        assert metrics["answer_correctness"] == 0.0
+        assert metrics["status_counts"]["error" if status == "failed" else status] == 1

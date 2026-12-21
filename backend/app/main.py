@@ -40,6 +40,7 @@ from app.api import (
     mart,
     knowledge_items,
     knowledge_rag,
+    prompt_versions,
     catalog,
     metadata_sync,
     metadata_imports,
@@ -277,6 +278,7 @@ app.include_router(mapping_export.router, prefix=settings.api_prefix, dependenci
 app.include_router(scenarios.router, prefix=settings.api_prefix, dependencies=secured)
 app.include_router(scenario_mappings.router, prefix=settings.api_prefix, dependencies=secured)
 app.include_router(knowledge_items.router, prefix=settings.api_prefix, dependencies=secured)
+app.include_router(prompt_versions.router, prefix=settings.api_prefix)
 app.include_router(knowledge_rag.router, prefix=settings.api_prefix, dependencies=secured)
 app.include_router(resource_governance.router, prefix=settings.api_prefix, dependencies=secured)
 app.include_router(traceability_templates.router, prefix=settings.api_prefix, dependencies=secured)

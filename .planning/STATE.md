@@ -1,17 +1,17 @@
 ---
 gsd_state_version: 1.0
-milestone: v2.0
-milestone_name: Regulatory Data Intelligence V2
-current_phase: "vnext-2026-10"
-current_phase_name: banking-semantic-agent-vnext
-status: followups-verified
-stopped_at: "2026-10-22 补充验收完成：optional 外键/检索饱和两缺陷修复、Celery 异常语义 4/4、前端浏览器点检 5/5（见 docs/audit/VNEXT_REAL_COMPONENTS-20261021.md §11、docs/reviews 报告 §H）"
-last_updated: "2026-10-22T00:45:00+08:00"
-last_activity: 2026-10-22
+milestone: v2.1
+milestone_name: Business Answer Accuracy & Release Readiness
+current_phase: "phase-5-complete"
+current_phase_name: full-upgrade-plan-completed
+status: completed
+stopped_at: "2026-12-20 升级计划阶段 0–5 全部工程项完成验收：阶段 0 清理与第 18 轮提交；阶段 1 冻结 60 题 business_verified 数据集并达标（Top-5 100%、Top-1 100%、引用支持 100%、回答正确率 86.67%）；阶段 2 P1-6 异步草稿、P1-7 主动续期、P1-4 PG16 兼容测试、P0-3 全量权限矩阵与 runtime_helpers 拆分；阶段 3 Prometheus 直方图、RAG 5 阶段 Trace、三类故障注入与 P0-2 实测压测基线；阶段 4 P0-6 PG16 迁移与回滚指纹全一致（160 表/940 索引，SHA256 128ffec0...）、P0-1 1050 脚本单 revision 同步演练通过、P0-5 上线与密钥轮换手册落盘；阶段 5 完成 ADR-001（状态机 vs LangGraph 对比决策）与 Agent 端到端评测契约模块"
+last_updated: "2026-12-20T00:40:00+08:00"
+last_activity: 2026-12-20
 last_activity_desc: >-
-  实际分支 dsh/banking-semantic-agent-v2（HEAD 7495676，非 Phase 11）。
-  本文件 Phase 11 段落是 2026-08-25 的历史快照，保留不改；
-  2026-10-21 起以 docs/audit/ 与 docs/reviews/ 的 VNext 证据为准。
+  实际分支 codex/nightly-20261214-2330。
+  本文件下方 Phase 11 段落是 2026-08-25 历史快照，保留不改；
+  最新规划与验收依据以 docs/upgrade/17-*、18-* 及 docs/release/生产发布检查清单.md 为准。
 progress:
   total_phases: 4
   completed_phases: 4

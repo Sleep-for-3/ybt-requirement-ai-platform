@@ -23,7 +23,21 @@ def resolve_job_handler(job_type: str) -> JobHandler | None:
     from app.services.requirement_generation_worker import requirement_generation_handler
     from app.services.metadata.batch_import import batch_import_handler, parse_batch_handler
     from app.services.agent.runtime import run_agent_task
+    from app.services.task_queue.draft_generation_jobs import (
+        JOB_TYPE_MART_TO_YBT,
+        JOB_TYPE_SCENARIO_BUSINESS,
+        JOB_TYPE_SCENARIO_TECHNICAL,
+        JOB_TYPE_SOURCE_TO_MART,
+        mart_to_ybt_draft_job_handler,
+        scenario_business_draft_job_handler,
+        scenario_technical_draft_job_handler,
+        source_to_mart_draft_job_handler,
+    )
     handlers: dict[str, JobHandler] = {
+        JOB_TYPE_SOURCE_TO_MART: source_to_mart_draft_job_handler,
+        JOB_TYPE_MART_TO_YBT: mart_to_ybt_draft_job_handler,
+        JOB_TYPE_SCENARIO_BUSINESS: scenario_business_draft_job_handler,
+        JOB_TYPE_SCENARIO_TECHNICAL: scenario_technical_draft_job_handler,
         "resource_batch_import": batch_import_handler,
         "resource_batch_parse": parse_batch_handler,
         "requirement_generation": requirement_generation_handler,

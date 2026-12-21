@@ -6,10 +6,14 @@ SQL_IDENTIFIER_RE = re.compile(r"(?<![0-9A-Za-z_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(
 _VALUE_RE = re.compile(r"(?<![0-9A-Za-z_])\d{2}(?![0-9A-Za-z_])")
 _NON_CODE_RE = re.compile(
     r"(?<![0-9A-Za-z_])[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+(?![0-9A-Za-z_])"
-    r"|\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?"
+    r"|(?<![0-9A-Za-z_])[A-Za-z]+\.\.\d+(?![0-9A-Za-z_])"
+    r"|(?<![0-9A-Za-z_])GB(?:/T)?\s*\d+-\d{4}(?![0-9A-Za-z_])"
+    r"|(?<![0-9A-Za-z_])SUBSTR\s*\([^)]*\)"
+    r"|(?<!\d)\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?"
     r"(?:[T \t]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
     r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?!\d)"
-    r"|\d+\.\d+(?:\.\d+)*|\[[0-9]+\]|【[0-9]+】"
+    r"|\d+\.\d+(?:\.\d+)*|\[[0-9]+\]|【[0-9]+】",
+    re.I,
 )
 _CONTEXT_RE = re.compile(r"码值|填报|填写|填|取值|应为|可选|值域|只能|允许")
 _NEGATIVE_RE = re.compile(r"不得|不能|禁止|不允许|不可|不应|不是|不填|无需填")
@@ -35,7 +39,7 @@ def extract_code_values(text: str, *, affirmative_only: bool = False,
         inherited_negative = False
         for match in _VALUE_RE.finditer(clause):
             prefix = re.split(r"[，,]", clause[:match.start()])[-1]
-            if re.search(r"(?:表|第)\s*$", prefix):
+            if re.search(r"(?:表|第|来源行|行号|页码|规则条数|长度|位数)\s*[:：]?\s*$", prefix):
                 continue
             # A new explicit positive instruction ends an earlier negation.
             negative = list(_NEGATIVE_RE.finditer(prefix))
@@ -47,7 +51,7 @@ def extract_code_values(text: str, *, affirmative_only: bool = False,
             if (affirmative_only and is_negative) or (prohibited_only and not is_negative):
                 continue
             suffix = clause[match.end():]
-            if re.match(r"\s*(?:年|月|日|岁|元|万元|亿元|%|％)", suffix):
+            if re.match(r"\s*(?:/\d+\s*)?(?:位|字节|字符|年|月|日|岁|元|万元|亿元|%|％)", suffix):
                 continue
             values.add(match.group())
     return values
