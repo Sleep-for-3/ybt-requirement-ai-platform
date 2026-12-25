@@ -141,6 +141,11 @@ export type DeliveryStatusResponse = {
   status_version: string;
   generated_at: string;
   requirement_count: number;
+  total_count?: number;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
+  next_offset?: number | null;
   truncated: boolean;
   summary: DeliveryStatusSummary;
   items: DeliveryStatusItem[];

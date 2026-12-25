@@ -47,6 +47,7 @@ from app.services.mapping.generator_context import (
     snapshot_scenario_technical_generation,
     validate_generation_actor,
 )
+from app.services.task_queue.attempt import current_attempt
 
 
 async def execute_runtime_chat(*args, **kwargs):
@@ -171,7 +172,10 @@ async def generate_business_draft(
 
     stale_error: GenerationStaleError | None = None
     result: ScenarioBusinessMapping | None = None
+    attempt = current_attempt(db)
+    completed_job_atomically = False
     with db.begin():
+        locked_job = attempt.lock_and_verify_running(db) if attempt is not None else None
         validate_generation_actor(db, actor)
         reauthorized = PermissionService(db, actor).require_project_permission(
             snapshot.project.id,
@@ -253,8 +257,13 @@ async def generate_business_draft(
                     "draft_hash": stable_hash(locked_mapping.ai_generated_content or ""),
                 },
             )
+            if attempt is not None and locked_job is not None and attempt.atomic_terminal_summary is not None:
+                attempt.mark_completed_in_transaction(locked_job)
+                completed_job_atomically = True
             result = locked_mapping
 
+    if completed_job_atomically and attempt is not None:
+        attempt.terminal_committed.set()
     if stale_error is not None:
         raise stale_error
     if result is None:  # pragma: no cover - defensive invariant
@@ -440,7 +449,10 @@ async def generate_technical_draft(
 
     stale_error: GenerationStaleError | None = None
     result: ScenarioTechnicalLineage | None = None
+    attempt = current_attempt(db)
+    completed_job_atomically = False
     with db.begin():
+        locked_job = attempt.lock_and_verify_running(db) if attempt is not None else None
         validate_generation_actor(db, actor)
         reauthorized = PermissionService(db, actor).require_project_permission(
             snapshot.project.id,
@@ -534,8 +546,13 @@ async def generate_technical_draft(
                     "draft_hash": stable_hash(locked_lineage.ai_generated_content or ""),
                 },
             )
+            if attempt is not None and locked_job is not None and attempt.atomic_terminal_summary is not None:
+                attempt.mark_completed_in_transaction(locked_job)
+                completed_job_atomically = True
             result = locked_lineage
 
+    if completed_job_atomically and attempt is not None:
+        attempt.terminal_committed.set()
     if stale_error is not None:
         raise stale_error
     if result is None:  # pragma: no cover - defensive invariant

@@ -1503,12 +1503,17 @@ def record_field_dispatch_endpoint(
 
 
 @router.get("/projects/{project_id}/requirements-status")
-def requirements_delivery_status(project_id: int, principal: CurrentPrincipal,
-                                 db: Session = Depends(get_db)):
+def requirements_delivery_status(
+    project_id: int,
+    principal: CurrentPrincipal,
+    limit: int = Query(200, ge=0, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
     # 项目级只读聚合：每条需求是否冻结在最近快照、有几个产物、还剩多少打开的字段级缺口。
     # 判据与工作台一致（content_hash），不用版本号推断；不写库、不触发任何渲染。
     PermissionService(db, principal).require_project_permission(project_id, "project.view")
-    return build_delivery_status(db, project_id)
+    return build_delivery_status(db, project_id, limit=limit, offset=offset)
 
 
 @router.get("/projects/{project_id}/template-coverage")

@@ -1,9 +1,11 @@
 name: Full Smoke Test
 
 on:
+  pull_request:
   push:
     branches:
-      - codex/runtime-real-llm-integration-v1
+      - main
+      - "codex/*"
   workflow_dispatch:
   schedule:
     - cron: "17 19 * * 0"
@@ -19,17 +21,43 @@ jobs:
   full-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ybt
+          POSTGRES_PASSWORD: ybt
+          POSTGRES_DB: ybt_smoke
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ybt -d ybt_smoke"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     env:
       ENVIRONMENT: production
       DEBUG: "false"
       AUTH_MODE: required
       APP_SECRET_KEY: full-smoke-app-secret-2026-sanitized
       JWT_SECRET_KEY: full-smoke-jwt-secret-2026-sanitized-at-least-32-characters
-      DATABASE_URL: sqlite:////tmp/ybt-full-smoke.db
+      DATABASE_URL: postgresql+psycopg://ybt:ybt@127.0.0.1:5432/ybt_smoke
+      REDIS_URL: redis://127.0.0.1:6379/0
+      CELERY_BROKER_URL: redis://127.0.0.1:6379/0
+      CELERY_RESULT_BACKEND: redis://127.0.0.1:6379/1
       STORAGE_PROVIDER: local
       STORAGE_DIR: /tmp/ybt-full-smoke-storage
       UAT_LOCAL_PACK_DIR: /tmp/ybt-uat-local-packs
-      TASK_QUEUE_PROVIDER: inline
+      TASK_QUEUE_PROVIDER: celery
       VECTOR_STORE_PROVIDER: mock
       LLM_PROVIDER: local_vllm
       LLM_BASE_URL: http://127.0.0.1:18080/v1
@@ -67,13 +95,14 @@ jobs:
         env:
           ENVIRONMENT: test
           AUTH_MODE: optional
+          DATABASE_URL: sqlite:////tmp/ybt-full-smoke-unit.db
+          TASK_QUEUE_PROVIDER: inline
           LLM_PROVIDER: mock
         run: python -m pytest -q
 
-      - name: Verify migrations from an empty database
+      - name: Verify migrations from an empty PostgreSQL 16 database
         working-directory: backend
         run: |
-          rm -f /tmp/ybt-full-smoke.db
           rm -rf /tmp/ybt-full-smoke-storage /tmp/ybt-uat-local-packs
           python -m alembic upgrade head
           python -m alembic downgrade -1
@@ -88,29 +117,36 @@ jobs:
       - name: Generate deterministic public UAT material pack
         run: python scripts/generate_demo_uat_pack.py --output "$RUNNER_TEMP/generated-demo-uat-pack"
 
-      - name: Run Fake Provider and authenticated end-to-end smoke
+      - name: Run Fake Provider and authenticated end-to-end smoke (PG16 + Redis + Celery)
         shell: bash
         run: |
           set -euo pipefail
           OPENAI_API_KEY="$(python -c 'import secrets; print(secrets.token_hex(16))')"
           export OPENAI_API_KEY
-          mkdir -p "$SMOKE_ARTIFACT_DIR"
+          mkdir -p "$SMOKE_ARTIFACT_DIR" /tmp/ybt-full-smoke-storage /tmp/ybt-uat-local-packs
           python scripts/fake_openai_provider.py \
             > "$SMOKE_ARTIFACT_DIR/fake-provider.log" 2>&1 &
           fake_pid=$!
+          (
+            cd backend
+            python -m celery -A app.workers.celery_app worker \
+              --loglevel=INFO --pool=prefork --concurrency=2 \
+              > "$SMOKE_ARTIFACT_DIR/celery-worker.log" 2>&1
+          ) &
+          worker_pid=$!
           python -m uvicorn app.main:app \
             --app-dir backend \
             --host 127.0.0.1 --port 8000 \
             > "$SMOKE_ARTIFACT_DIR/backend.log" 2>&1 &
           server_pid=$!
-          trap 'kill "$server_pid" "$fake_pid" 2>/dev/null || true' EXIT
+          trap 'kill "$server_pid" "$worker_pid" "$fake_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:18080/docs >/dev/null \
-              && curl --fail --silent http://127.0.0.1:8000/api/health/live >/dev/null; then
+              && curl --fail --silent http://127.0.0.1:8000/api/health/ready >/dev/null; then
               break
             fi
             if [ "$attempt" -eq 60 ]; then
-              echo "Backend did not become live in time"
+              echo "Backend did not become ready in time"
               exit 1
             fi
             sleep 1
@@ -123,21 +159,29 @@ jobs:
           wait "$fake_pid" 2>/dev/null || true
           python scripts/verify_provider_failure.py
 
-          kill "$server_pid"
-          wait "$server_pid" 2>/dev/null || true
-          rm -f /tmp/ybt-full-smoke.db
+          kill "$server_pid" "$worker_pid"
+          wait "$server_pid" "$worker_pid" 2>/dev/null || true
+          python -c "import psycopg; c=psycopg.connect('postgresql://ybt:ybt@127.0.0.1:5432/postgres', autocommit=True); c.execute('DROP DATABASE IF EXISTS ybt_smoke WITH (FORCE)'); c.execute('CREATE DATABASE ybt_smoke'); c.close()"
           rm -rf /tmp/ybt-full-smoke-storage /tmp/ybt-uat-local-packs
+          mkdir -p /tmp/ybt-full-smoke-storage /tmp/ybt-uat-local-packs
           (
             cd backend
             LLM_PROVIDER=mock python -m alembic upgrade head
           )
+          (
+            cd backend
+            LLM_PROVIDER=mock python -m celery -A app.workers.celery_app worker \
+              --loglevel=INFO --pool=prefork --concurrency=2 \
+              > "$SMOKE_ARTIFACT_DIR/celery-worker-mock.log" 2>&1
+          ) &
+          worker_pid=$!
           LLM_PROVIDER=mock python -m uvicorn app.main:app \
             --app-dir backend \
             --host 127.0.0.1 --port 8000 \
             > "$SMOKE_ARTIFACT_DIR/backend-mock.log" 2>&1 &
           server_pid=$!
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:8000/api/health/live >/dev/null; then
+            if curl --fail --silent http://127.0.0.1:8000/api/health/ready >/dev/null; then
               break
             fi
             sleep 1

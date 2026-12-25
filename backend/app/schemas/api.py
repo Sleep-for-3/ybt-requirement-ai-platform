@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_serializer
+from app.services.mapping.scenario_versioning import scenario_ai_draft_hash, scenario_record_version
 
 
 class OrmModel(BaseModel):
@@ -938,6 +939,8 @@ class ScenarioBusinessMappingUpdate(BaseModel):
     final_content: str | None = None
     confidence_level: str | None = None
     open_questions: str | None = None
+    expected_record_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_updated_at: datetime | None = None
 
 
 class ScenarioBusinessMappingRead(ExecutionAwareOrmModel):
@@ -961,6 +964,16 @@ class ScenarioBusinessMappingRead(ExecutionAwareOrmModel):
     created_at: datetime
     updated_at: datetime
     created_by: str | None
+
+    @computed_field
+    @property
+    def record_version(self) -> str:
+        return scenario_record_version(self)
+
+    @computed_field
+    @property
+    def ai_draft_hash(self) -> str | None:
+        return scenario_ai_draft_hash(self.ai_generated_content)
 
 
 class ScenarioTechnicalLineageCreate(BaseModel):
@@ -1002,6 +1015,8 @@ class ScenarioTechnicalLineageUpdate(BaseModel):
     final_content: str | None = None
     confidence_level: str | None = None
     open_questions: str | None = None
+    expected_record_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_updated_at: datetime | None = None
 
 
 class ScenarioTechnicalLineageRead(ExecutionAwareOrmModel):
@@ -1033,6 +1048,16 @@ class ScenarioTechnicalLineageRead(ExecutionAwareOrmModel):
     lineage_last_verified_at: datetime | None
     lineage_change_set_id: int | None
     created_by: str | None
+
+    @computed_field
+    @property
+    def record_version(self) -> str:
+        return scenario_record_version(self)
+
+    @computed_field
+    @property
+    def ai_draft_hash(self) -> str | None:
+        return scenario_ai_draft_hash(self.ai_generated_content)
 
 
 class ConfirmMappingRequest(BaseModel):

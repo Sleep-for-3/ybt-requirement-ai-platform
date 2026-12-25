@@ -3,6 +3,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
+import weakref
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -52,6 +53,29 @@ JSON_MODE_INSTRUCTION = (
     "Return exactly one json object that matches the requested schema; "
     "no markdown fences and no commentary."
 )
+
+
+# Shared per-event-loop HTTPX connection pool for connection/TLS reuse across concurrent LLM calls.
+_SHARED_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[float, httpx.AsyncClient]]" = weakref.WeakKeyDictionary()
+
+
+def _get_shared_async_client(timeout_seconds: float) -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    bucket = _SHARED_CLIENTS.get(loop)
+    if bucket is None:
+        bucket = {}
+        _SHARED_CLIENTS[loop] = bucket
+    timeout_key = round(float(timeout_seconds), 2)
+    client = bucket.get(timeout_key)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=timeout_seconds,
+            follow_redirects=False,
+            trust_env=False,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16, keepalive_expiry=60.0),
+        )
+        bucket[timeout_key] = client
+    return client
 
 
 class OpenAICompatibleLLMService(LLMService):
@@ -288,29 +312,37 @@ class OpenAICompatibleLLMService(LLMService):
         attempts = 0
         while True:
             try:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout_seconds,
-                    transport=self.transport,
-                    follow_redirects=False,
-                    trust_env=False,
-                ) as client:
-                    budget = ProviderBudget.from_environment()
-                    reservation = budget.reserve(reservation_tokens(payload), model) if budget else None
-                    response = None
-                    try:
+                budget = ProviderBudget.from_environment()
+                reservation = budget.reserve(reservation_tokens(payload), model) if budget else None
+                response = None
+                try:
+                    if self.transport is None:
+                        client = _get_shared_async_client(self.timeout_seconds)
                         response = await client.post(
                             f"{base_url}{path}",
                             json=payload,
                             headers=headers,
                         )
-                    finally:
-                        if budget and reservation:
-                            try:
-                                body = response.json() if response is not None else None
-                                usage = body.get('usage') if isinstance(body, dict) else None
-                            except ValueError:
-                                usage = None
-                            budget.finish(reservation, usage)
+                    else:
+                        async with httpx.AsyncClient(
+                            timeout=self.timeout_seconds,
+                            transport=self.transport,
+                            follow_redirects=False,
+                            trust_env=False,
+                        ) as client:
+                            response = await client.post(
+                                f"{base_url}{path}",
+                                json=payload,
+                                headers=headers,
+                            )
+                finally:
+                    if budget and reservation:
+                        try:
+                            body = response.json() if response is not None else None
+                            usage = body.get('usage') if isinstance(body, dict) else None
+                        except ValueError:
+                            usage = None
+                        budget.finish(reservation, usage)
                 self.last_call.http_status = response.status_code
                 if response.status_code >= 400:
                     error = _http_error(response.status_code, response)

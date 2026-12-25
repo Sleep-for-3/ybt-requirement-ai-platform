@@ -1,6 +1,7 @@
 const TERMINAL_JOB_STATUSES = new Set([
   "completed",
   "failed",
+  "blocked",
   "partially_completed",
   "cancelled",
   "timed_out"
@@ -30,6 +31,7 @@ export function createJobPollingRegistry(options) {
   const maxErrors = options.maxErrors ?? 3;
   let unsubscribeVisibility;
   let unsubscribeOnline;
+  let generation = 0;
 
   // C11: "停止轮询" 与 "丢弃订阅" 是两件事。
   // 旧实现达到 maxErrors 后直接 remove()，条目被删除，网络/可见性恢复也再也不会查询 ——
@@ -100,12 +102,14 @@ export function createJobPollingRegistry(options) {
 
   async function poll(jobId, entry) {
     if (entries.get(jobId) !== entry || entry.listeners.size === 0 || entry.inFlight || isHidden()) return;
-    // C11: 定时器已经触发，清掉令牌；否则 entry.timer 会留下陈旧值，
-    // 使“重新订阅/重连时立即拉一次”的判断永远不成立。
+    // C11/D04: 定时器已经触发，清掉令牌并记录本次轮询所属代次。
     entry.timer = undefined;
     entry.inFlight = true;
+    const pollGeneration = generation;
     try {
       const job = await options.fetchJob(jobId);
+      // D04: 会话切换或轮询已重置时丢弃晚到结果，禁止回写或继续调度。
+      if (pollGeneration !== generation || entries.get(jobId) !== entry) return;
       entry.errors = 0;
       entry.pollCount += 1;
       for (const listener of entry.listeners) listener(job);
@@ -122,6 +126,7 @@ export function createJobPollingRegistry(options) {
       const delay = entry.pollCount > 30 ? 5000 : entry.pollCount > 15 ? 3000 : 2000;
       schedule(jobId, entry, delay);
     } catch {
+      if (pollGeneration !== generation || entries.get(jobId) !== entry) return;
       entry.errors += 1;
       if (entry.errors >= maxErrors) {
         // C11/R08: 不删除条目；记录本次失败（**按 job**）并通知界面，保留 listeners 供恢复。
@@ -166,9 +171,19 @@ export function createJobPollingRegistry(options) {
     clearError(jobId) { clearState(jobId); },
     // R08: 一致恢复 —— visibility / online / 手动重试 都走这里（不再各写一套）。
     recover(jobId) { return recover(jobId); },
-    // R08: 身份变化（登录/退出）时清空全部轮询状态，防止旧会话的错误提示污染新会话。
+    // R08/D04: 身份变化（登录/切换/退出）时自增代次、取消全部定时器、清空条目并丢弃在飞结果。
     reset() {
-      for (const jobId of entries.keys()) clearState(jobId);
+      generation += 1;
+      const jobIds = Array.from(entries.keys());
+      for (const entry of entries.values()) {
+        if (entry.timer) clearTimer(entry.timer);
+        entry.timer = undefined;
+        entry.failed = false;
+        entry.lastError = null;
+      }
+      entries.clear();
+      releaseListeners();
+      for (const jobId of jobIds) notifyState(jobId);
     },
     resume(jobId) {
       const entry = entries.get(jobId);

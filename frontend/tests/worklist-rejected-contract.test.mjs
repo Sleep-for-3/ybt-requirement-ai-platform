@@ -57,8 +57,10 @@ test("判定时间按 UTC 解释再转本地，不能把 UTC 当本地时间", a
   assert.doesNotMatch(lib, /created_at\.slice\(0, 16\)/, "直接切片会把 UTC 显示成本地时间");
 });
 
-test("判定在服务里，且按内容哈希继续压着（round 69 换掉了「只认同一份产物」）", async () => {
+test("判定在服务里，且按内容哈希继续压着（round 69 换掉了「只认同一份产物」，D03 抽到统一裁决函数）", async () => {
   const service = await readFile(servicePath, "utf8");
+  const sharedResolverPath = path.join(repoRoot, "backend", "app", "services", "requirement_attestation_state.py");
+  const sharedResolver = await readFile(sharedResolverPath, "utf8");
 
   assert.match(service, /def _rejected_artifacts/, "服务里要有独立判定函数");
   assert.match(service, /order_by\(RequirementRenderArtifact\.id\.desc\(\)\)/, "取产物按 id 倒序");
@@ -69,7 +71,12 @@ test("判定在服务里，且按内容哈希继续压着（round 69 换掉了�
   );
   assert.match(
     service,
-    /_text\(rejected_artifact\.content_hash\) != _text\(artifact_row\.content_hash\)/,
+    /resolve_requirement_attestation_state\(/,
+    "工作清单必须调用 D03 统一人工核对裁决函数，与交付看板保持完全同口径",
+  );
+  assert.match(
+    sharedResolver,
+    /_text\(art\.content_hash\)\s*==\s*latest_hash/,
     "只换版式重导（content_hash 相同）必须继续压着，内容真变了才解除",
   );
   assert.match(service, /"later_artifact_count"/, "要说清被否之后又导出了几份");

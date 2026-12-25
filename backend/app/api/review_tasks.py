@@ -32,7 +32,7 @@ def my_tasks(principal: RealPrincipal, db: Session = Depends(get_db)) -> list[di
         ReviewTask.status.in_(["pending", "claimed", "returned"]),
         or_(ReviewTask.assignee_user_id == principal.user_id, (ReviewTask.assignee_user_id.is_(None)) & ReviewTask.project_id.in_(role_projects)),
     ).order_by(ReviewTask.due_at, ReviewTask.id)).all()
-    return [_task_dict(task) for task in tasks]
+    return [_enriched_task_dict(db, task) for task in tasks]
 
 
 @router.get("/projects/{project_id}/tasks")
@@ -62,6 +62,10 @@ def get_task(task_id: int, principal: RealPrincipal, db: Session = Depends(get_d
                 "scenario_id": requirement.get("scenario_id"),
                 "field_id": fields[0].get("field", {}).get("id") if fields else None,
             }
+    if task.target_type == "scenario_review_package":
+        enriched = _enriched_task_dict(db, task)
+        if "target_context" in enriched:
+            result["scenario_context"] = enriched["target_context"]
     if task.target_type == "requirement_uat_link":
         from app.models.requirement import RequirementUatLink
         from app.services.requirement_uat import link_view
@@ -248,6 +252,29 @@ def _task_or_404(db: Session, task_id: int) -> ReviewTask:
 
 def _task_dict(task: ReviewTask) -> dict:
     return {column.key: getattr(task, column.key) for column in task.__table__.columns}
+
+
+def _enriched_task_dict(db: Session, task: ReviewTask) -> dict:
+    result = _task_dict(task)
+    if task.target_type == "scenario_review_package":
+        from app.models import ProductScenario, TargetField, TargetTable
+
+        package = db.get(ScenarioReviewPackage, task.target_id)
+        if package is not None and package.project_id == task.project_id:
+            field = db.get(TargetField, package.target_field_id)
+            scenario = db.get(ProductScenario, package.scenario_id)
+            table = db.get(TargetTable, field.target_table_id) if field and field.target_table_id else None
+            result["target_context"] = {
+                "target_field_id": package.target_field_id,
+                "field_code": field.field_code if field else None,
+                "field_name": field.field_name if field else None,
+                "scenario_id": package.scenario_id,
+                "scenario_name": scenario.scenario_name if scenario else None,
+                "table_name": (table.table_name if table else None) or (field.report_name if field else None),
+                "package_status": package.status,
+                "current_version_no": package.current_version_no,
+            }
+    return result
 
 
 def _package_dict(package: ScenarioReviewPackage) -> dict:

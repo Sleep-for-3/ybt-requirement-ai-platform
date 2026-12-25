@@ -52,6 +52,7 @@ FROZEN_SUMMARY_KEYS = frozenset(
         "actual_chat_profile_id",
         "metric_notes",
         "recall_at_5",
+        "top1_hit_rate",
         "recall_at_10",
         "mrr",
         "source_hit_rate",
@@ -236,6 +237,7 @@ def test_judge_off_keeps_the_frozen_summary_contract(env, monkeypatch):
         assert set(summary) == FROZEN_SUMMARY_KEYS
         assert set(summary["metric_notes"]) == FROZEN_METRIC_NOTE_KEYS
         assert summary["recall_at_5"] == 1.0
+        assert summary["top1_hit_rate"] == 1.0
         assert summary["answer_correctness_denominator"] == 2
         assert CALL_COUNT["value"] == 0, "the judge gateway must not be called while disabled"
 
@@ -246,6 +248,70 @@ def test_judge_off_keeps_the_frozen_summary_contract(env, monkeypatch):
         for row in rows:
             assert "faithfulness" not in row.execution_metadata_json
             assert "citation_support" not in row.execution_metadata_json
+
+
+def test_top1_hit_rate_contract_for_partial_hit_and_zero_denominator(env, monkeypatch):
+    """B02: verify top1_hit_rate value on partial hit, unlabelled cases, and empty run."""
+
+    with env() as db:
+        profiles = _profiles(db)
+        project_id, run = _seed_run(db, cases=[1, 2], profile_id=profiles[0].id)
+
+        async def partial_top1(db, pid, query, **kwargs):
+            unit_id = int(query.rsplit("-", 1)[1])
+            retrieved = [unit_id] if unit_id == 1 else [999, unit_id]
+            log = RetrievalLog(
+                project_id=pid, query_text=query, query_type=kwargs["retrieval_mode"],
+                filters_json={}, retrieval_strategy=kwargs["retrieval_mode"],
+                keyword_result_count=len(retrieved), vector_result_count=len(retrieved),
+                final_result_count=len(retrieved), result_ids_json=retrieved, latency_ms=5,
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(log)
+            return {
+                "retrieval_log_id": log.id,
+                "answer": "余额规则：以合同为准。",
+                "citations": [{"knowledge_unit_id": unit_id, "quoted_content": "余额规则"}],
+                "supported_claims": [],
+                "unsupported_claims": [],
+                "open_questions": [],
+                "answer_status": "grounded",
+                "degraded_reason": None,
+                "execution_metadata": {"execution_kind": "mock_model",
+                                       "model_profile_id": kwargs.get("model_profile_id")},
+            }
+
+        monkeypatch.setattr(rag_evaluator, "grounded_answer", partial_top1)
+        completed = asyncio.run(rag_evaluator.run_evaluation(db, run))
+        summary = completed.summary_metrics_json
+        assert set(summary) == FROZEN_SUMMARY_KEYS
+        assert summary["recall_at_5"] == 1.0
+        assert summary["top1_hit_rate"] == 0.5
+        assert summary["mrr"] == 0.75
+
+        _, empty_run = _seed_run(db, cases=[], profile_id=profiles[0].id)
+        completed_empty = asyncio.run(rag_evaluator.run_evaluation(db, empty_run))
+        empty_summary = completed_empty.summary_metrics_json
+        assert set(empty_summary) == FROZEN_SUMMARY_KEYS
+        assert empty_summary["case_count"] == 0
+        assert empty_summary["top1_hit_rate"] is None
+        assert empty_summary["recall_at_5"] is None
+        assert empty_summary["recall_at_10"] is None
+        assert empty_summary["mrr"] is None
+        assert empty_summary["generation_coverage"] is None
+
+        unlabelled_project_id, unlabelled_run = _seed_run(db, cases=[], profile_id=profiles[0].id)
+        db.add(_case(unlabelled_project_id, 1, expected_knowledge_unit_ids_json=[]))
+        db.commit()
+        _install_fake_answer(monkeypatch, status="grounded", answer="余额规则：以合同为准。")
+        completed_unlabelled = asyncio.run(rag_evaluator.run_evaluation(db, unlabelled_run))
+        unlabelled_summary = completed_unlabelled.summary_metrics_json
+        assert set(unlabelled_summary) == FROZEN_SUMMARY_KEYS
+        assert unlabelled_summary["case_count"] == 1
+        assert unlabelled_summary["top1_hit_rate"] is None
+        assert unlabelled_summary["recall_at_5"] is None
+        assert unlabelled_summary["mrr"] is None
 
 
 def test_judge_off_does_not_change_existing_metric_values(env, monkeypatch):

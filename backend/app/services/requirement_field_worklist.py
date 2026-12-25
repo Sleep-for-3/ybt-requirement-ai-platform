@@ -23,6 +23,7 @@ from app.models import (
     RequirementRenderArtifact,
     TargetTable,
 )
+from app.services.requirement_attestation_state import resolve_requirement_attestation_state
 from app.services.requirement_delivery_status import CLOSED_GAP_STATUSES
 from app.services.requirement_field_dispatch import dispatches_for_project
 from app.services.requirement_rejection_followup import build_rejection_followup
@@ -130,11 +131,7 @@ def _open_field_gap_counts(content: dict[str, Any]) -> dict[int, int]:
 def _rejected_artifacts(
     db: Session, project_id: int, requirement_ids: list[int]
 ) -> dict[int, dict[str, Any]]:
-    """哪些需求的"最新产物"被人判了「不通过」。
-
-    只认登记落在最新产物上的那一条：重新导出后新产物没被否过，就不该继续压着整份文档。
-    历史登记不覆盖、不删除，但也不替新产物背锅。
-    """
+    """D03: 与交付看板、驳回跟进共用同一判定，按项目、需求及当前产物 content_hash 匹配有效驳回。"""
 
     if not requirement_ids:
         return {}
@@ -148,7 +145,7 @@ def _rejected_artifacts(
         .order_by(RequirementRenderArtifact.id.desc())
     ):
         artifacts_by_requirement.setdefault(int(artifact_row.requirement_id), []).append(artifact_row)
-    latest_attestation: dict[int, Any] = {}
+    attestations_by_requirement: dict[int, list[Any]] = {}
     for attestation_row in db.scalars(
         select(RequirementArtifactAttestation)
         .where(
@@ -157,25 +154,22 @@ def _rejected_artifacts(
         )
         .order_by(RequirementArtifactAttestation.id.desc())
     ):
-        if _text(attestation_row.conclusion) != "rejected":
-            continue
-        latest_attestation.setdefault(int(attestation_row.requirement_id), attestation_row)
+        attestations_by_requirement.setdefault(int(attestation_row.requirement_id), []).append(
+            attestation_row
+        )
     rejected: dict[int, dict[str, Any]] = {}
     for requirement_id, artifacts in artifacts_by_requirement.items():
-        artifact_row = artifacts[0] if artifacts else None
-        attestation_row = latest_attestation.get(requirement_id)
-        if attestation_row is None or artifact_row is None:
-            continue
-        # 判「不通过」的那份产物可能已经不是最新的（重新导出过）。只要最新产物的内容
-        # 与它相同，就是同一份正文换了个壳，红牌继续压着；内容真变了才解除。
-        rejected_artifact = next(
-            (entry for entry in artifacts if int(entry.id) == int(attestation_row.artifact_id)),
-            None,
+        att_state = resolve_requirement_attestation_state(
+            project_id=project_id,
+            requirement_id=requirement_id,
+            artifacts=artifacts,
+            attestations=attestations_by_requirement.get(requirement_id) or [],
         )
-        if rejected_artifact is None:
+        if not att_state.human_rejected or att_state.active_rejection is None or att_state.latest_artifact is None:
             continue
-        if _text(rejected_artifact.content_hash) != _text(artifact_row.content_hash):
-            continue
+        artifact_row = att_state.latest_artifact
+        attestation_row = att_state.active_rejection
+        rejected_artifact = att_state.active_rejection_artifact or artifact_row
         rejected[requirement_id] = {
             "artifact_id": int(artifact_row.id),
             "file_name": artifact_row.file_name,

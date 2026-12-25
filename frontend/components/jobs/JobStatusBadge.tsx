@@ -6,6 +6,7 @@ const STATUS = {
   running: { className: "badge-warning", icon: LoaderCircle, text: "运行中" },
   processing: { className: "badge-warning", icon: LoaderCircle, text: "处理中" },
   completed: { className: "badge-success", icon: CheckCircle2, text: "已完成" },
+  blocked: { className: "badge-warning", icon: AlertTriangle, text: "已拦截" },
   partially_completed: { className: "badge-warning", icon: AlertTriangle, text: "部分完成" },
   failed: { className: "badge-danger", icon: XCircle, text: "失败" },
   timed_out: { className: "badge-danger", icon: XCircle, text: "已超时" },

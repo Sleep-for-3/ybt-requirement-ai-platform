@@ -5,7 +5,7 @@
 
 // `BrowserAuthEnvironment` 只是类型：显式 `type` 修饰符让 Node 的类型抹除正确省略它，
 // 否则原生 ESM 会报 “does not provide an export named”。
-import { type BrowserAuthEnvironment, normalizeRequestError, readApiResponse, shouldRefreshSession, throwApiError } from "./http-response.mjs";
+import { ApiError, type BrowserAuthEnvironment, normalizeRequestError, readApiResponse, shouldRefreshSession, throwApiError } from "./http-response.mjs";
 import { clearQueryCache } from "./query-client";
 import { DEFAULT_REQUEST_TIMEOUT_MS, requestTimeoutMs } from "./request-timeout.mjs";
 
@@ -33,21 +33,53 @@ let authSyncInitialized = false;
  * 既不能用它覆盖新账号的令牌，也不能用它清理新账号的会话。
  */
 let sessionEpoch = 0;
+let sessionAbortController = new AbortController();
+const sessionChangeListeners = new Set<() => void>();
 
-function currentSessionEpoch(): number {
+export function currentSessionEpoch(): number {
   return sessionEpoch;
 }
 
-// C01/R01: 写入令牌与“会话身份是否切换”是两件事，必须分开：
-//   * saveSession —— **身份转换**（登录、切换账号）：自增身份代次并作废在飞续期；
-//   * writeTokens —— 同一身份内的**令牌轮换**（正常续期）：只条件更新令牌，不动身份代次。
-// 旧实现让续期也走 saveSession，于是续期成功后外层 `epoch === currentSessionEpoch()` 必然不相等，
-// 原请求永远不会被重放 —— 正常 401→refresh 200 之后仍然返回 401。
-export function saveSession(accessToken: string, refreshToken: string, expiresInSeconds?: number) {
+export function onSessionChange(listener: () => void): () => void {
+  sessionChangeListeners.add(listener);
+  return () => {
+    sessionChangeListeners.delete(listener);
+  };
+}
+
+function sessionChangedError(): ApiError {
+  return new ApiError("会话已切换或已退出，旧请求已中止", 0, "session_changed");
+}
+
+function advanceSessionEpoch() {
   sessionEpoch += 1;
   refreshInFlight = null;
+  clearProactiveRefreshTimer();
+  const previousController = sessionAbortController;
+  sessionAbortController = new AbortController();
+  previousController.abort();
+  for (const listener of Array.from(sessionChangeListeners)) {
+    try {
+      listener();
+    } catch {
+      // 单个监听器异常不得阻断会话切换清理。
+    }
+  }
+}
+
+// C01/R01/D04: 写入令牌与“会话身份是否切换”是两件事，必须分开：
+//   * saveSession —— **身份转换**（登录、切换账号）：自增身份代次、中止旧代次在飞请求/轮询、
+//     清空查询缓存并作废在飞续期；
+//   * writeTokens —— 同一身份内的**令牌轮换**（正常续期）：只条件更新令牌，不动身份代次。
+export function saveSession(accessToken: string, refreshToken: string, expiresInSeconds?: number) {
+  const prevRefreshToken = readRefreshToken();
+  advanceSessionEpoch();
+  clearQueryCache();
   ensureAuthSyncListeners();
   writeTokens(accessToken, refreshToken, expiresInSeconds);
+  if (prevRefreshToken && prevRefreshToken !== refreshToken) {
+    broadcastAuthSync({ type: "session_logged_out", prevRefreshToken });
+  }
 }
 
 function parseJwtExpiryMs(token: string): number | null {
@@ -207,10 +239,7 @@ function writeTokens(
 }
 
 export function clearSession() {
-  sessionEpoch += 1;
-  // C01: 退出/失效必须同时作废仍在飞行的续期，否则旧续期晚到会重新写回旧账号令牌。
-  refreshInFlight = null;
-  clearProactiveRefreshTimer();
+  advanceSessionEpoch();
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
   sessionStorage.removeItem(ACCESS_EXPIRES_AT_KEY);
@@ -341,22 +370,34 @@ function shouldProactivelyRefresh(nowMs: number = Date.now()): boolean {
 async function fetchWithSessionRetry(path: string, buildInit: () => RequestInit, allowRefresh = true): Promise<Response> {
   ensureAuthSyncListeners();
   const timeoutMs = requestTimeoutMs(path);
-  // C01: 本次请求所属的会话代次。重放与 401 处理都不得跨代。
+  // C01/D04: 本次请求所属的会话代次。续期等待结束、发送、重试与回写前均须核对代次，绝不跨代。
   const epoch = currentSessionEpoch();
+  const sessionSignal = isProactiveRefreshPath(path) ? sessionAbortController.signal : undefined;
   if (allowRefresh && isProactiveRefreshPath(path) && shouldProactivelyRefresh()) {
     await refreshSession();
+    // D04: 续期等待期间若已切换账号或退出，必须立即中止旧请求，严禁借用新身份或无身份发送。
     if (epoch !== currentSessionEpoch()) {
-      return fetchWithTimeout(`${API_BASE}${path}`, buildInit(), timeoutMs);
+      throw sessionChangedError();
     }
   }
-  const response = await fetchWithTimeout(`${API_BASE}${path}`, buildInit(), timeoutMs);
+  if (isProactiveRefreshPath(path) && epoch !== currentSessionEpoch()) {
+    throw sessionChangedError();
+  }
+  const response = await fetchWithTimeout(`${API_BASE}${path}`, buildInit(), timeoutMs, sessionSignal);
   if (allowRefresh && shouldRefreshSession(path, response, Boolean(readRefreshToken()))) {
     // R01: 旧身份（A）发起的请求晚到 401 时，绝不能为此启动新会话（B）的续期。
     if (epoch !== currentSessionEpoch()) return response;
     if (await refreshSession()) {
       // 续期可能因代次变化而失败（已退出/已切账号），此时不得以旧身份重放。
-      if (epoch === currentSessionEpoch()) return fetchWithSessionRetry(path, buildInit, false);
+      if (epoch !== currentSessionEpoch()) {
+        throw sessionChangedError();
+      }
+      return fetchWithSessionRetry(path, buildInit, false);
     }
+  }
+  if (isProactiveRefreshPath(path) && epoch !== currentSessionEpoch() && response.status !== 401) {
+    // D04: 会话已变化时丢弃旧请求的晚到正常响应，避免回填新会话缓存/状态。
+    throw sessionChangedError();
   }
   return response;
 }
@@ -366,7 +407,11 @@ async function request<T>(path: string, buildInit: () => RequestInit): Promise<T
   try {
     const epoch = currentSessionEpoch();
     const response = await fetchWithSessionRetry(path, buildInit);
-    return readApiResponse<T>(response, path, browserAuthEnvironment(epoch));
+    const data = await readApiResponse<T>(response, path, browserAuthEnvironment(epoch));
+    if (isProactiveRefreshPath(path) && epoch !== currentSessionEpoch()) {
+      throw sessionChangedError();
+    }
+    return data;
   } catch (error) {
     throw normalizeRequestError(error);
   } finally {
@@ -388,18 +433,25 @@ function endDevelopmentMeasurement(path: string, mark: string | undefined) {
   window.performance.clearMarks(mark);
 }
 
-async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+  sessionSignal?: AbortSignal
+): Promise<Response> {
   const controller = new AbortController();
   const externalSignal = init?.signal;
   const forwardAbort = () => controller.abort();
   externalSignal?.addEventListener("abort", forwardAbort, { once: true });
-  if (externalSignal?.aborted) controller.abort();
+  sessionSignal?.addEventListener("abort", forwardAbort, { once: true });
+  if (externalSignal?.aborted || sessionSignal?.aborted) controller.abort();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener("abort", forwardAbort);
+    sessionSignal?.removeEventListener("abort", forwardAbort);
   }
 }
 

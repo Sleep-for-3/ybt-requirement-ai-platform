@@ -31,6 +31,16 @@ type Task = {
     scenario_id?: number | null;
     field_id?: number | null;
   };
+  scenario_context?: {
+    target_field_id?: number | null;
+    field_code?: string | null;
+    field_name?: string | null;
+    scenario_id?: number | null;
+    scenario_name?: string | null;
+    table_name?: string | null;
+    package_status?: string | null;
+    current_version_no?: number | null;
+  };
 };
 
 function decisionBadge(decision: string) {
@@ -50,6 +60,13 @@ export default function Page() {
   const [submitting, setSubmitting] = useState(false);
   const contextHref = item?.target_context
     ? `/workspace?projectId=${item.project_id}&requirementId=${item.target_context.requirement_id}&tableId=${item.target_context.target_table_id || ""}&scenarioId=${item.target_context.scenario_id || ""}&fieldId=${item.target_context.field_id || ""}`
+    : item?.scenario_context?.target_field_id
+    ? `/fields/${item.scenario_context.target_field_id}/scenarios?projectId=${item.project_id}${item.scenario_context.scenario_id ? `&scenarioId=${item.scenario_context.scenario_id}` : ""}&tab=review`
+    : null;
+  const contextLinkLabel = item?.target_context
+    ? `查看送审需求 v${item.target_context.content_version}`
+    : item?.scenario_context?.field_name
+    ? `查看字段口径（只读审核态 · ${item.scenario_context.field_code}）`
     : null;
 
   async function reload() {
@@ -108,8 +125,8 @@ export default function Page() {
             {item.uat_context.pending_review&&<p role="alert" className="mt-2 text-amber-800">待复核：{item.uat_context.issue}</p>}
           </section>}
           <section className="panel">
-            <div className="panel-header flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-[15px] font-semibold text-ink">任务上下文</h2><p className="mt-1 text-xs text-slate-500">先确认业务对象和当前流程，再提交审核决定。</p></div><div className="flex items-center gap-2">{contextHref ? <Link className="button-secondary" href={contextHref}>查看送审需求 v{item.target_context?.content_version}</Link> : null}<span className={decisionBadge(item.status)}>{statusLabel(item.status)}</span></div></div>
-            <dl className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4"><Info label="处理步骤" value={workflowStepLabel(item.step_key)} /><Info label="业务对象" value={`${targetTypeLabel(item.target_type)} · ${item.target_id}`} /><Info label="所属项目" value={`项目 ${item.project_id}`} /><Info label="截止时间" value={formatDateTime(item.due_at)} /></dl>
+            <div className="panel-header flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-[15px] font-semibold text-ink">任务上下文</h2><p className="mt-1 text-xs text-slate-500">先确认业务对象和当前流程，再提交审核决定。</p></div><div className="flex items-center gap-2">{contextHref && contextLinkLabel ? <Link className="button-secondary" href={contextHref}>{contextLinkLabel}</Link> : null}<span className={decisionBadge(item.status)}>{statusLabel(item.status)}</span></div></div>
+            <dl className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4"><Info label="处理步骤" value={workflowStepLabel(item.step_key)} /><Info label="业务对象" value={item.scenario_context?.field_name ? `${item.scenario_context.field_name} (${item.scenario_context.field_code}) · ${item.scenario_context.scenario_name || ""}` : `${targetTypeLabel(item.target_type)} · ${item.target_id}`} /><Info label="所属项目" value={`项目 ${item.project_id}`} /><Info label="截止时间" value={formatDateTime(item.due_at)} /></dl>
           </section>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,420px)]">
             <section className="panel h-fit"><div className="panel-header"><h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><History size={16} />处理记录</h2></div><div className="panel-body space-y-2">{item.decisions?.length ? item.decisions.map((decision, index) => <div className="rounded-lg border border-line bg-slate-50 p-3" key={index}><div className="flex flex-wrap items-center gap-2"><span className={decisionBadge(decision.decision)}>{statusLabel(decision.decision)}</span><span className="text-xs text-slate-400">{formatDateTime(decision.decided_at)}</span></div><p className="mt-2 text-sm leading-6 text-slate-600">{decision.comment || "未填写意见"}</p></div>) : <div className="empty-state min-h-40"><History className="text-slate-300" size={28} /><p>暂无处理记录</p><p className="text-xs">你的审核决定会按时间显示在这里。</p></div>}</div></section>

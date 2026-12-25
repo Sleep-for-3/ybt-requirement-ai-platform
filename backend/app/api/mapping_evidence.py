@@ -18,6 +18,57 @@ def generation_provenance(mapping_type: str, mapping_id: int, principal: RealPri
     return mapping_provenance(db, principal, mapping_type, mapping_id)
 
 
+@router.get("/mappings/{mapping_type}/{mapping_id}/generation-budget")
+def generation_budget_preview(mapping_type: str, mapping_id: int, principal: RealPrincipal, db: Session = Depends(get_db)):
+    """Pre-submission fact/character budget preview so users can narrow scope before blocking."""
+    from app.services.auth.permission_service import PermissionService
+    from app.services.mapping.context_adapters import (
+        MartToYbtContextAdapter,
+        ScenarioBusinessContextAdapter,
+        ScenarioTechnicalContextAdapter,
+        SourceToMartContextAdapter,
+        context_projection_block_reasons,
+        format_context_budget_guidance,
+        projection_context_budget,
+    )
+    from app.services.mapping.generator_context import (
+        build_mart_to_ybt_generation_context,
+        build_scenario_business_generation_context,
+        build_scenario_technical_generation_context,
+        build_source_to_mart_generation_context,
+    )
+
+    if mapping_type not in VALID_MAPPING_TYPES:
+        raise HTTPException(status_code=404, detail="映射类型不存在")
+    project_id = _mapping_project_id(db, mapping_type, mapping_id)
+    authorized_project = PermissionService(db, principal).require_project_permission(project_id, "project.view")
+
+    if mapping_type == "source_to_mart":
+        snapshot, context = build_source_to_mart_generation_context(
+            db, mapping_id, authorized_project=authorized_project, actor=principal
+        )
+        projection = SourceToMartContextAdapter().project(context, snapshot)
+    elif mapping_type == "mart_to_ybt":
+        snapshot, context = build_mart_to_ybt_generation_context(
+            db, mapping_id, authorized_project=authorized_project, actor=principal
+        )
+        projection = MartToYbtContextAdapter().project(context, snapshot)
+    elif mapping_type == "scenario_business":
+        snapshot, context = build_scenario_business_generation_context(
+            db, mapping_id, authorized_project=authorized_project, actor=principal
+        )
+        projection = ScenarioBusinessContextAdapter().project(context, snapshot)
+    else:
+        snapshot, context = build_scenario_technical_generation_context(
+            db, mapping_id, authorized_project=authorized_project, actor=principal
+        )
+        projection = ScenarioTechnicalContextAdapter().project(context, snapshot)
+
+    budget = projection_context_budget(projection)
+    reasons = context_projection_block_reasons(projection)
+    return format_context_budget_guidance(budget, reasons)
+
+
 @router.post("/mappings/{mapping_type}/{mapping_id}/evidence", response_model=MappingEvidenceRead)
 def create_mapping_evidence(
     mapping_type: str,

@@ -208,3 +208,20 @@ test("R04 逐条状态：未登记状态不得回显后端原值", () => {
   assert.equal(caseStatusLabel({ execution_metadata_json: {} }), "未知状态");
   assert.equal(caseStatusLabel({ execution_metadata_json: { answer_status: "error" } }), "执行异常");
 });
+
+test("B02 首条命中率：支持有效值、空分母(null)与历史响应缺字段", () => {
+  const withMetric = buildEvaluationView(
+    { ...RUN_PARTIAL, summary_metrics_json: { ...METRICS_PARTIAL, top1_hit_rate: 0.75 } },
+    []
+  );
+  assert.equal(withMetric.top1HitRateText, "75.0%");
+
+  const zeroDenominator = buildEvaluationView(
+    { ...RUN_PARTIAL, summary_metrics_json: { ...METRICS_PARTIAL, top1_hit_rate: null } },
+    []
+  );
+  assert.equal(zeroDenominator.top1HitRateText, "—");
+
+  const legacyMissing = buildEvaluationView(RUN_PARTIAL, []);
+  assert.equal(legacyMissing.top1HitRateText, "—");
+});

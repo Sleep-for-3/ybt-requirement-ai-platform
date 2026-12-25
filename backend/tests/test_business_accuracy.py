@@ -320,3 +320,100 @@ def test_frozen_business_verified_dataset_and_report_snapshot_contract():
     assert report["observed_case_count"] == len(cases)
     assert report["all_thresholds_passed"] is True
     assert all(report["acceptance_gates"].values())
+
+
+@pytest.mark.parametrize("answered_count", [0, 1, 59])
+def test_g02_partial_retrieval_only_mix_never_passes_qa_acceptance(answered_count):
+    """G02: 0, 1, or 59 answered out of 60 (rest retrieval_only) MUST fail Q&A acceptance."""
+    cases, meta = load_dataset(_verified_dataset())
+    observations = {}
+    for index, case in enumerate(cases):
+        evidence_id = case.expected_evidence[0].evidence_id
+        answered = index < answered_count
+        observations[case.case_id] = {
+            "status": "grounded" if answered else "retrieval_only",
+            "retrieved_evidence_ids": [evidence_id],
+            "citations": [{"evidence_id": evidence_id, "supported": True}] if answered else [],
+            "answer_correct": True if answered else None,
+            "answer_review": (
+                {"reviewer_id": "expert-c", "reviewed_at": "2026-12-21", "basis": "合成回归"}
+                if answered
+                else None
+            ),
+        }
+    report = evaluate(cases, observations, meta=meta)
+    # Retrieval evaluation still visible and passing.
+    assert report["retrieval_evaluation"]["thresholds_passed"] is True
+    assert report["metrics"]["top5_recall"]["ratio"] == 1.0
+    # Q&A acceptance MUST fail whenever any case is retrieval_only.
+    assert report["acceptance_gates"]["all_cases_answered"] is False
+    assert report["qa_evaluation"]["thresholds_passed"] is False
+    assert report["all_thresholds_passed"] is False
+    assert report["answer_execution_coverage"]["numerator"] == answered_count
+    assert report["answer_execution_coverage"]["denominator"] == 60
+
+
+def test_g02_mixed_batch_provenance_and_unscored_grounded_are_blocked():
+    cases, meta = load_dataset(_verified_dataset())
+    observations = {}
+    for index, case in enumerate(cases):
+        evidence_id = case.expected_evidence[0].evidence_id
+        observations[case.case_id] = {
+            "status": "grounded",
+            "retrieved_evidence_ids": [evidence_id],
+            "citations": [{"evidence_id": evidence_id, "supported": True}],
+            "answer_correct": True,
+            "answer_review": {"reviewer_id": "expert-c", "reviewed_at": "2026-12-21", "basis": "合成回归"},
+            "run_provenance": {
+                "dataset_sha256": meta["dataset_sha256"],
+                "model_name": "model-A" if index < 59 else "model-B",
+                "prompt_version": "v1",
+                "index_version": "idx-1",
+            },
+        }
+    mixed = evaluate(cases, observations, meta=meta)
+    assert mixed["acceptance_gates"]["batch_provenance_consistent"] is False
+    assert mixed["all_thresholds_passed"] is False
+
+    # Fix provenance, but leave 1 grounded case unscored -> must also block.
+    observations[cases[-1].case_id]["run_provenance"]["model_name"] = "model-A"
+    observations[cases[-1].case_id]["answer_correct"] = None
+    observations[cases[-1].case_id]["answer_review"] = None
+    unscored = evaluate(cases, observations, meta=meta)
+    assert unscored["acceptance_gates"]["all_answers_scored"] is False
+    assert unscored["all_thresholds_passed"] is False
+
+
+def test_g02_recompute_frozen_60_case_snapshot_preserves_52_of_60_and_category_breakdown():
+    import json
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    dataset_payload = json.loads((repo_root / "docs/upgrade/business-accuracy-dataset.json").read_text(encoding="utf-8"))
+    snapshot = json.loads((repo_root / "docs/upgrade/business-accuracy-report-20261217.json").read_text(encoding="utf-8"))
+    cases, meta = load_dataset(dataset_payload)
+
+    # Reconstruct observations from frozen snapshot details to verify recomputation matches 52/60.
+    obs = {}
+    for detail in snapshot["details"]:
+        case = next(c for c in cases if c.case_id == detail["case_id"])
+        status = detail["status"]
+        obs[detail["case_id"]] = {
+            "status": status,
+            "retrieved_evidence_ids": list(detail["retrieved_evidence_ids"]),
+            "citations": [{"evidence_id": cid, "supported": True} for cid in case.required_citations]
+            if detail["citation_support_hits"] == len(case.required_citations)
+            else [],
+            "answer_correct": bool(detail["answer_correct"]) if status == "grounded" else None,
+            "answer_review": {"reviewer_id": "snapshot-replay", "reviewed_at": "2026-12-17", "basis": "冻结快照复算"}
+            if status == "grounded"
+            else None,
+        }
+    recomputed = evaluate(cases, obs, meta=meta)
+    assert recomputed["metrics"]["answer_correctness"]["numerator"] == 52
+    assert recomputed["metrics"]["answer_correctness"]["denominator"] == 60
+    assert recomputed["status_counts"] == {"grounded": 52, "needs_confirmation": 8}
+    assert recomputed["all_thresholds_passed"] is True
+    for cat in ("regulatory_clause", "field_definition", "metric_definition"):
+        assert "needs_confirmation_rate" in recomputed["category_metrics"][cat]
+        assert "answer_correctness" in recomputed["category_metrics"][cat]["metrics"]

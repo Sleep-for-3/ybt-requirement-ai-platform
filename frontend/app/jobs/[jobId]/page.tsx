@@ -13,10 +13,13 @@ import { apiGet, BackgroundJobSummary } from "@/lib/api";
 import { normalizeRequestError } from "@/lib/http-response.mjs";
 import { errorBusinessCopy, stepBusinessLabel } from "@/app/agent/view-model";
 import { useProjectWorkspace } from "@/components/ProjectContext";
+import { reasonCodeLabel } from "@/lib/product-language";
 
-const BUSINESS_COUNTS = new Set(["chunk_count", "document_count", "failed_count", "indexed_count", "success_count", "total_count"]);
+const BUSINESS_COUNTS = new Set(["blocked_count", "cancelled_count", "chunk_count", "document_count", "failed_count", "indexed_count", "success_count", "total_count"]);
 
 const RESULT_LABELS: Record<string, string> = {
+  blocked_count: "被拦截数量",
+  cancelled_count: "已取消数量",
   chunk_count: "文档片段总数",
   collection: "向量库集合",
   document_id: "知识文档 ID",
@@ -187,6 +190,9 @@ function JobDetails({ jobId }: { jobId: number }) {
                       <div>
                         <div className="break-all font-medium text-ink">{item.item_key || "处理项"}</div>
                         <div className="mt-1 text-xs text-slate-500">更新时间：{dateText(item.updated_at || item.created_at)}</div>
+                        {item.error_message ? (
+                          <div className="mt-1 text-xs text-amber-800">说明：{reasonCodeLabel(item.error_message)}</div>
+                        ) : null}
                       </div>
                       <JobStatusBadge status={item.status} />
                     </div>

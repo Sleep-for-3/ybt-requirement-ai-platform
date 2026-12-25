@@ -27,7 +27,15 @@ from app.models import (
     TargetTable,
     User,
 )
-from app.services.requirement_scope import caliber_digest, content_digest, document_content
+from app.services.requirement_attestation_state import resolve_requirement_attestation_state
+from app.services.requirement_scope import (
+    batch_document_contents,
+    caliber_digest,
+    content_digest,
+    document_content as _default_document_content,
+)
+
+document_content = _default_document_content
 
 def _text(value: Any) -> str:
     """只有真正的字符串才算有内容：``None``/数字/列表一律当作"没填"。"""
@@ -252,16 +260,23 @@ def _actor(users: dict[int, Any], user_id: int | None) -> dict[str, Any] | None:
     return {"id": user_id, "name": name}
 
 
-def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
-    requirements = list(db.scalars(
+def build_delivery_status(
+    db: Session,
+    project_id: int,
+    *,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+) -> dict[str, Any]:
+    all_requirements = list(db.scalars(
         select(Requirement).where(Requirement.project_id == project_id).order_by(Requirement.id)
     ))
-    truncated = len(requirements) > limit
-    requirements = requirements[:limit]
+    total_count = len(all_requirements)
+    safe_offset = max(0, int(offset))
+    safe_limit = max(0, int(limit))
 
     table_ids = {
         (row.scope_json or {}).get("target_table_id")
-        for row in requirements
+        for row in all_requirements
         if (row.scope_json or {}).get("target_table_id")
     }
     tables = {}
@@ -282,7 +297,7 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
     # 已生成但还没采纳的候选：看板要能回答"这条需求还有多少正文等我采纳"，
     # 否则用户只能回工作台逐条翻。一次聚合查完，避免逐需求 N+1。
     pending_candidates: dict[int, int] = {}
-    requirement_ids = [row.id for row in requirements]
+    requirement_ids = [row.id for row in all_requirements]
     if requirement_ids:
         for requirement_id, count in db.execute(
             select(RequirementGenerationInput.requirement_id, func.count(RequirementGenerationItem.id))
@@ -306,6 +321,9 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
     # 只比 artifact_id 的话，把同一份冻结内容换个版式重新导出就会产生一个 id 更大的新产物，
     # 那份"不通过"立刻失效——文档一个字没改，红牌却被洗掉了。所以下面按 content_hash 比。
     attestations_by_requirement: dict[int, list[Any]] = {}
+    deliveries_by_requirement: dict[int, list[Any]] = {}
+    artifacts_by_requirement: dict[int, list[Any]] = {}
+    formal_by_requirement: dict[int, list[Any]] = {}
     if requirement_ids:
         for attestation_row in db.scalars(
             select(RequirementArtifactAttestation)
@@ -318,7 +336,43 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
             attestations_by_requirement.setdefault(int(attestation_row.requirement_id), []).append(
                 attestation_row
             )
+        for delivery_row in db.scalars(
+            select(RequirementDelivery)
+            .where(
+                RequirementDelivery.project_id == project_id,
+                RequirementDelivery.requirement_id.in_(requirement_ids),
+            )
+            .order_by(RequirementDelivery.id.desc())
+        ):
+            deliveries_by_requirement.setdefault(int(delivery_row.requirement_id), []).append(delivery_row)
+        for artifact_row in db.scalars(
+            select(RequirementRenderArtifact)
+            .where(
+                RequirementRenderArtifact.project_id == project_id,
+                RequirementRenderArtifact.requirement_id.in_(requirement_ids),
+            )
+            .order_by(RequirementRenderArtifact.id.desc())
+        ):
+            artifacts_by_requirement.setdefault(int(artifact_row.requirement_id), []).append(artifact_row)
+        for formal_row in db.scalars(
+            select(RequirementFormalDelivery)
+            .where(
+                RequirementFormalDelivery.project_id == project_id,
+                RequirementFormalDelivery.requirement_id.in_(requirement_ids),
+            )
+            .order_by(RequirementFormalDelivery.version_no.desc(), RequirementFormalDelivery.id.desc())
+        ):
+            formal_by_requirement.setdefault(int(formal_row.requirement_id), []).append(formal_row)
 
+    # Batch-preload document contents in O(1) SQL queries unless a test monkeypatched document_content.
+    preloaded_contents = (
+        batch_document_contents(db, project_id, all_requirements)
+        if document_content is _default_document_content
+        else None
+    )
+
+    page_start = safe_offset
+    page_end = safe_offset + safe_limit
     items: list[dict[str, Any]] = []
     # 先收集 (目标字典, 用户 id)，循环结束后一次性查用户表：10~200 条需求逐条查用户
     # 会把一个只读看板变成 N+1 次查询。
@@ -329,66 +383,52 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
                "exportable": 0, "frozen_pending_export": 0, "delivered": 0, "delivered_stale": 0,
                "caliber_changed": 0, "reference_meta_only": 0, "metadata_stale": 0,
                "with_pending_candidates": 0, "pending_candidate_total": 0}
-    for row in requirements:
+    for idx, row in enumerate(all_requirements):
         # 与 /document、freeze_draft 用同一种编码：jsonable_encoder 会把时间转成 ISO 字符串，
         # 与 content_digest(default=str) 的结果不同。少这一步会出现"刚冻结却显示未冻结"的假状态。
-        content = jsonable_encoder(document_content(db, row))
+        raw_content = preloaded_contents[row.id] if preloaded_contents is not None else document_content(db, row)
+        content = jsonable_encoder(raw_content)
         current_hash = content_digest(content)
         # 口径身份：剔除表级引用元数据。冻结仍以 content_hash 为准，这里只用于解释
         # “看板说我有改动，到底改的是正文还是模板带过来的表级口径”。
         current_caliber = caliber_digest(content)
-        deliveries = list(db.scalars(
-            select(RequirementDelivery)
-            .where(RequirementDelivery.project_id == project_id, RequirementDelivery.requirement_id == row.id)
-            .order_by(RequirementDelivery.id.desc())
-        ))
-        artifacts = list(db.scalars(
-            select(RequirementRenderArtifact)
-            .where(RequirementRenderArtifact.project_id == project_id,
-                   RequirementRenderArtifact.requirement_id == row.id)
-            .order_by(RequirementRenderArtifact.id.desc())
-        ))
-        formal_rows = list(db.scalars(
-            select(RequirementFormalDelivery)
-            .where(RequirementFormalDelivery.project_id == project_id,
-                   RequirementFormalDelivery.requirement_id == row.id)
-            .order_by(RequirementFormalDelivery.version_no.desc(), RequirementFormalDelivery.id.desc())
-        ))
+        deliveries = deliveries_by_requirement.get(row.id) or []
+        artifacts = artifacts_by_requirement.get(row.id) or []
+        formal_rows = formal_by_requirement.get(row.id) or []
         formal = formal_rows[0] if formal_rows else None
         latest = deliveries[0] if deliveries else None
         latest_caliber = caliber_digest(latest.content_json) if latest is not None else None
         latest_artifact = artifacts[0] if artifacts else None
         open_gap_count, open_gap_field_count = _open_gaps(content)
-        script_binding = _script_binding(content, row, fields_by_table)
         frozen = latest is not None and latest.content_hash == current_hash
         stale = latest is not None and latest.content_hash != current_hash
         caliber_changed = bool(latest is not None and latest_caliber != current_caliber)
         # stale 但口径未变：只是模板带过来的表级引用元数据变了（主题/报送数据域）。
         reference_meta_only = bool(stale and not caliber_changed)
-        table = tables.get((row.scope_json or {}).get("target_table_id"))
         attestations = attestations_by_requirement.get(row.id) or []
-        attestation = attestations[0] if attestations else None
+        att_state = resolve_requirement_attestation_state(
+            project_id=project_id,
+            requirement_id=row.id,
+            artifacts=artifacts,
+            attestations=attestations,
+        )
+        attestation = att_state.effective_current_attestation or att_state.latest_attestation
         attestation_on_latest = bool(
             attestation is not None
             and latest_artifact is not None
             and int(attestation.artifact_id) == int(latest_artifact.id)
         )
-        artifacts_by_id = {int(entry.id): entry for entry in artifacts}
-        rejection = next(
-            (entry for entry in attestations if _text(entry.conclusion) == "rejected"),
-            None,
-        )
-        rejection_artifact = artifacts_by_id.get(int(rejection.artifact_id)) if rejection is not None else None
+        rejection = att_state.display_rejection
+        rejection_artifact = att_state.display_rejection_artifact
         rejection_content_hash = getattr(rejection_artifact, "content_hash", None)
         rejection_on_latest = bool(
             rejection is not None
             and latest_artifact is not None
             and int(rejection.artifact_id) == int(latest_artifact.id)
         )
-        # 只有"内容还是那份被否的内容"时才压住：新导出如果 content_hash 变了，说明正文真动过，
-        # 红牌解除、交回人工复核；只换版式/渲染器则 content_hash 不变，红牌继续压着。
         rejection_matches_latest_content = bool(
-            rejection_content_hash
+            att_state.human_rejected
+            and rejection_content_hash
             and latest_artifact is not None
             and rejection_content_hash == latest_artifact.content_hash
         )
@@ -400,6 +440,40 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
             reference_meta_only,
             human_rejected,
         )
+        # 全量汇总独立于当前分页：即使翻页，summary 始终反映整个项目的真实全量指标。
+        summary["frozen" if frozen else "metadata_stale" if reference_meta_only else "stale" if stale else "no_snapshot"] += 1
+        if caliber_changed:
+            summary["caliber_changed"] += 1
+        if reference_meta_only:
+            summary["reference_meta_only"] += 1
+        if artifacts:
+            summary["with_artifacts"] += 1
+        if formal_rows:
+            summary["formal_delivered"] += 1
+        if readiness == "delivered":
+            summary["delivered"] += 1
+        elif readiness == "delivered_stale":
+            summary["delivered_stale"] += 1
+        elif readiness == "exportable":
+            summary["exportable"] += 1
+        elif readiness == "frozen":
+            summary["frozen_pending_export"] += 1
+        elif readiness == "human_rejected":
+            summary["human_rejected"] += 1
+        if open_gap_count:
+            summary["with_open_gaps"] += 1
+        summary["open_gap_count"] += open_gap_count
+        summary["open_gap_field_count"] += open_gap_field_count
+        pending_count = pending_candidates.get(row.id, 0)
+        if pending_count:
+            summary["with_pending_candidates"] += 1
+            summary["pending_candidate_total"] += pending_count
+
+        if idx < page_start or idx >= page_end:
+            continue
+
+        script_binding = _script_binding(content, row, fields_by_table)
+        table = tables.get((row.scope_json or {}).get("target_table_id"))
         item: dict[str, Any] = {
             "requirement_id": row.id,
             "name": row.name,
@@ -475,7 +549,7 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
             "open_gap_count": open_gap_count,
             "open_gap_field_count": open_gap_field_count,
             "script_binding": script_binding,
-            "pending_candidate_count": pending_candidates.get(row.id, 0),
+            "pending_candidate_count": pending_count,
             # 目标表与场景 id 给深链用：看板点"去工作台采纳"必须能直接落到同一条需求，
             # 只带 requirement_id 会打开同表的另一条需求（T_8_1 就有三条）。
             "target_table_id": (row.scope_json or {}).get("target_table_id"),
@@ -490,35 +564,6 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
             actor_refs.append((item["latest_attestation"], attestation.attested_by))
         if rejection is not None and rejection.attested_by and item["rejection"] is not None:
             actor_refs.append((item["rejection"], rejection.attested_by))
-        # “有未冻结改动”只统计正文真的改了的（口径变化）；仅引用元数据更新单独计数，
-        # 否则头条上两个互斥口径会重复计算同一批行。
-        summary["frozen" if frozen else "metadata_stale" if reference_meta_only else "stale" if stale else "no_snapshot"] += 1
-        if caliber_changed:
-            summary["caliber_changed"] += 1
-        if reference_meta_only:
-            summary["reference_meta_only"] += 1
-        if artifacts:
-            summary["with_artifacts"] += 1
-        if formal_rows:
-            summary["formal_delivered"] += 1
-        if readiness == "delivered":
-            summary["delivered"] += 1
-        elif readiness == "delivered_stale":
-            summary["delivered_stale"] += 1
-        elif readiness == "exportable":
-            summary["exportable"] += 1
-        elif readiness == "frozen":
-            summary["frozen_pending_export"] += 1
-        elif readiness == "human_rejected":
-            summary["human_rejected"] += 1
-        if open_gap_count:
-            summary["with_open_gaps"] += 1
-        summary["open_gap_count"] += open_gap_count
-        summary["open_gap_field_count"] += open_gap_field_count
-        pending_count = pending_candidates.get(row.id, 0)
-        if pending_count:
-            summary["with_pending_candidates"] += 1
-            summary["pending_candidate_total"] += pending_count
 
     actor_ids = {actor_id for _, actor_id in actor_refs}
     users: dict[int, Any] = {}
@@ -527,11 +572,17 @@ def build_delivery_status(db: Session, project_id: int, *, limit: int = DEFAULT_
     for target, actor_id in actor_refs:
         target["actor"] = _actor(users, actor_id)
 
+    has_more = (safe_offset + len(items)) < total_count
     return {
         "status_version": STATUS_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "requirement_count": len(items),
-        "truncated": truncated,
+        "total_count": total_count,
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "has_more": has_more,
+        "next_offset": (safe_offset + len(items)) if has_more else None,
+        "truncated": has_more,
         "summary": summary,
         "items": items,
     }

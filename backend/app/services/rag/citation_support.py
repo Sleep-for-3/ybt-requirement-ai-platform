@@ -91,32 +91,25 @@ MAX_REASON_CHARS = 300
 UNKEYED_VERDICT = "<unkeyed>"
 
 CITATION_SUPPORT_SYSTEM_PROMPT = (
-    "你是银行一表通知识问答的引用蕴含校验裁判（[AI_SKILL_CITATION_SUPPORT_V2]）。"
-    "输入包含 answer、claims（claim_id 与原子断言）、citations（citation_id、引文、来源或版本）。"
-    "请完成三件事："
-    "1) 对每条引用判断它是否支持 claims 中至少一条原子断言：supported=至少蕴含一条；"
-    "unsupported=与断言矛盾或完全不涉及；unknown=文本缺少必要条件、引文截断缺关键部分或无法判断。"
-    "2) 对每条原子断言判断所有引用合起来是否支持它，取值同上；断言只被覆盖了一部分条件时，"
-    "该断言不得判 supported，应判 unsupported 或 unknown。"
-    "3) 若两条及以上正式来源对同一主张给出互相矛盾的表述，必须列入 conflicts（citation_ids "
-    "至少两条）并说明 conflict_type：version（版本差异）/ scope（适用范围差异）/ "
-    "contradiction（真实矛盾）；禁止静默合并互相矛盾的结论。"
-    "判定规则："
-    "1) 先区分文本支撑和来源权威：只有正式制度原文或正式条款才可在权威来源维度判正式；"
-    "来源类别较弱本身不使文本蕴含变成unknown。正确归因的“机构建议某方案”、"
-    "“反馈同意该行建议”“流程仍处理中”可由该记录支持，文本完整时判supported；"
-    "若断言把机构建议、培训材料或二手摘要升级成已定案监管规则，判unsupported或unknown。"
-    "判定只承认断言实际声明的来源和范围，不授予来源额外权威；"
-    "2) 引文的版本、生效日期、适用范围与结论不一致时判 unsupported；"
-    "3) 引文与断言字面相近但口径范围不同（如表内/表外、含/不含）判 unsupported。"
-    "只允许输出 JSON，格式为 "
-    '{"verdicts": [{"citation_id": "<引用编号>", "verdict": "supported|unsupported|unknown", '
-    '"supported_claim_ids": ["<claim-1>"], "reason": "<不超过50字的理由>"}], '
-    '"claims": [{"claim_id": "<claim-1>", "verdict": "supported|unsupported|unknown", '
-    '"reason": "<不超过50字的理由>"}], '
-    '"conflicts": [{"claim_id": "<claim-1>", "citation_ids": ["<引用编号>", "<引用编号>"], '
-    '"conflict_type": "version|scope|contradiction", "reason": "<不超过50字的理由>"}]}。'
-    "证据不足以判断时输出 unknown，不得推测，不得输出任何额外文字。"
+    "你是银行知识问答引用蕴含裁判（[AI_SKILL_CITATION_SUPPORT_V2]）。"
+    "输入含 query、answer、claims（claim_id 与断言）、citations（citation_id、引文、来源/版本）。"
+    "要求：1) 逐条判 citation 是否至少支持一条断言（supported/unsupported/unknown）；"
+    "2) 逐条判 claim 是否由全部引用合起来完整支持，仅部分覆盖不得判 supported；"
+    "3) 仅当两份来源对同一主张互相矛盾时列 conflicts（version/scope/contradiction），"
+    "同一法规的互补条文（如限额条文与时限条文配合适用）不是冲突。"
+    "规则：A) 区分文本支撑与权威级别：弱来源如实归因时文本完整可判 supported，升级为正式/法定规则判 unsupported；"
+    "B) 版本/日期/口径范围不一致判 unsupported；"
+    "C) query 仅提供算例数值、日期或情景事实，绝不可把用户自提的规则/例外/放行当作依据；"
+    "套用 citations 规则计算时必须独立核验：算术、数量级与单位（元/分/日/工作日）、闰年日历差、"
+    "起算点（收到vs受理、申请vs裁定受理）、码值字段绑定（禁跨字段套码）、否定留空的作用域边界、"
+    "及条文前款限额前提，任一有误均判 unsupported；"
+    "若断言严格按 citations 规则对 query 给出的数值/日期/情景正确计算（算术、单位、符号、范围均无误）"
+    "或准确转述 citations 中的禁止/限定约束，应判 supported，不得因 citations 未包含具体算例数字而误判 unknown/unsupported；"
+    "D) reason ≤ 20字。"
+    '只输出JSON：{"verdicts":[{"citation_id":"...","verdict":"supported|unsupported|unknown",'
+    '"supported_claim_ids":["claim-1"],"reason":"..."}],'
+    '"claims":[{"claim_id":"claim-1","verdict":"supported|unsupported|unknown","reason":"..."}],'
+    '"conflicts":[{"claim_id":"claim-1","citation_ids":["...","..."],"conflict_type":"version|scope|contradiction","reason":"..."}]}。'
 )
 
 FAITHFULNESS_SYSTEM_PROMPT = (
@@ -274,24 +267,92 @@ _COMPOUND_MARKER = re.compile(r"(?:条件|口径|范围|包括|包含|分别为|
 MAX_COMPOUND_ITEMS = 8
 
 
-def _split_top_level_enumeration(text: str) -> list[str]:
-    """Split on Chinese/ASCII list separators only outside parentheses.
+_OPEN_TO_CLOSE_DELIM = {
+    "(": ")",
+    "（": "）",
+    "“": "”",
+    "‘": "’",
+    "「": "」",
+    "『": "』",
+    "《": "》",
+}
+_CLOSE_DELIMS = set(_OPEN_TO_CLOSE_DELIM.values())
+_SYMMETRIC_QUOTES = {'"', "'"}
 
-    SQL expressions such as ``SUBSTR(C_FINA_LICEN_NO,1,11)`` contain commas inside
-    parentheses; splitting those commas manufactures nonsensical fragments like
-    ``1`` as standalone claims.
+
+def _advance_delimiter_stack(stack: list[str], ch: str) -> None:
+    """Track nested brackets and quotes so punctuation inside them never splits claims."""
+    if ch in _SYMMETRIC_QUOTES:
+        if stack and stack[-1] == ch:
+            stack.pop()
+        else:
+            stack.append(ch)
+    elif ch in _OPEN_TO_CLOSE_DELIM:
+        stack.append(_OPEN_TO_CLOSE_DELIM[ch])
+    elif ch in _CLOSE_DELIMS and stack and stack[-1] == ch:
+        stack.pop()
+
+
+def split_outside_delimiters(
+    text: str,
+    *,
+    split_periods: bool = True,
+    split_semicolons: bool = True,
+) -> list[str]:
+    """Split text on sentence/clause boundaries while preserving quoted/parenthesized punctuation.
+
+    Prevents quoted delimiters such as ``使用英文分号“;”分隔`` (RC-09) and numeric code lists
+    such as ``01;03`` from being torn into meaningless fragments.
+    """
+    raw = str(text or "")
+    if not raw:
+        return []
+    parts: list[str] = []
+    buf: list[str] = []
+    stack: list[str] = []
+    n = len(raw)
+    for idx, ch in enumerate(raw):
+        buf.append(ch)
+        if ch in _SYMMETRIC_QUOTES or ch in _OPEN_TO_CLOSE_DELIM or ch in _CLOSE_DELIMS:
+            _advance_delimiter_stack(stack, ch)
+            continue
+        if stack:
+            continue
+        if split_periods and ch == "。":
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+        elif split_semicolons and ch in ";；":
+            prev_ch = raw[idx - 1] if idx > 0 else ""
+            next_ch = raw[idx + 1] if idx + 1 < n else ""
+            if prev_ch.isdigit() and next_ch.isdigit():
+                continue
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _split_top_level_enumeration(text: str) -> list[str]:
+    """Split on Chinese/ASCII list separators only outside parentheses and quotes.
+
+    SQL expressions such as ``SUBSTR(C_FINA_LICEN_NO,1,11)`` and quoted literals such as
+    ``使用“,”分隔`` contain separators inside delimiters; splitting those manufactures
+    nonsensical fragments as standalone claims.
     """
     items: list[str] = []
     current: list[str] = []
-    depth = 0
+    stack: list[str] = []
     for ch in text:
-        if ch in "（(":
-            depth += 1
+        if ch in _SYMMETRIC_QUOTES or ch in _OPEN_TO_CLOSE_DELIM or ch in _CLOSE_DELIMS:
+            _advance_delimiter_stack(stack, ch)
             current.append(ch)
-        elif ch in "）)":
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif depth == 0 and ch in "、，,":
+        elif not stack and ch in "、，,":
             part = "".join(current).strip()
             if part:
                 items.append(part)
@@ -336,9 +397,7 @@ def split_claims_all(text: str) -> list[str]:
     """
     if not text:
         return []
-    # A semicolon inside a numeric code list is not a claim boundary.
-    parts = (part.strip() for part in re.split(
-        r"(?<=。)|(?<=[;；])(?!\d)|(?<=[;；])(?<!\d[;；])", str(text)))
+    parts = split_outside_delimiters(str(text), split_periods=True, split_semicolons=True)
     claims: list[str] = []
     for part in parts:
         if not part:

@@ -43,6 +43,7 @@ import {
   uploadFormDownload
 } from "@/lib/api";
 import { workspaceEvidenceOptions, workspaceFieldOptions, workspaceProjectionOptions, workspaceQueryKeys } from "@/lib/workspace-queries";
+import { buildAdoptDraftPayload, extractConflictComparison } from "@/lib/scenario-edit-guard.mjs";
 import { describeError, describeUserMessage } from "@/lib/user-message.mjs";
 
 export function RequirementWorkspace() {
@@ -62,6 +63,15 @@ export function RequirementWorkspace() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [adoptConflict, setAdoptConflict] = useState<{
+    side: "business" | "technical";
+    label: string;
+    code: string;
+    message: string;
+    serverFinalContent: string;
+    serverAiDraft: string;
+    localSnapshot: { final_content?: string; ai_generated_content?: string };
+  } | null>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [inputPanelPreference, setInputPanelPreference] = useState<boolean | null>(null);
   const inputPanelOpen = inputPanelPreference ?? (!requirement || autoOpenPendingCandidate);
@@ -294,12 +304,30 @@ export function RequirementWorkspace() {
   async function adoptDraft(kind: "business" | "technical") {
     const mapping = kind === "business" ? selectedRecord?.business : selectedRecord?.lineage;
     if (!mapping) return;
+    setAdoptConflict(null);
+    setError("");
     try {
+      const payload = await buildAdoptDraftPayload(mapping);
       const path = kind === "business" ? `/scenario-business-mappings/${mapping.id}/adopt-ai-draft` : `/scenario-technical-lineages/${mapping.id}/adopt-ai-draft`;
-      await apiPost(path, {});
+      await apiPost(path, payload);
       setNotice(`${kind === "business" ? "业务口径" : "技术溯源"} AI 草稿已显式采用为人工可编辑内容，尚未确认。`);
       await refreshWorkspace();
-    } catch (cause) { setError(readError(cause, "采用 AI 草稿失败")); }
+    } catch (cause) {
+      const conflict = extractConflictComparison(cause, {
+        ai_generated_content: mapping.ai_generated_content || "",
+        final_content: mapping.final_content || "",
+      });
+      if (conflict) {
+        setAdoptConflict({
+          side: kind,
+          label: kind === "business" ? "业务口径" : "技术溯源",
+          ...conflict,
+        });
+        setError(conflict.message);
+      } else {
+        setError(readError(cause, "采用 AI 草稿失败"));
+      }
+    }
   }
 
   function saveBlob(blob: Blob, fileName: string) {
@@ -404,6 +432,27 @@ export function RequirementWorkspace() {
           <StepBar hasTable={Boolean(tableId)} hasScenario={Boolean(scenarioId)} hasDraft={progress.draftComplete} hasFinal={progress.finalComplete} draftProgress={progressLabel(progress.draftCount, progress.total)} finalProgress={progressLabel(progress.finalCount, progress.total)} scope={progressScope} />
           {error || queryError ? <div className="mt-3 flex items-start gap-2 rounded-lg border border-coral-200 bg-coral-50 px-3 py-2 text-sm text-coral-700" role="alert"><AlertTriangle className="mt-0.5 shrink-0" size={16} />{error || queryError}</div> : null}
           {notice ? <div className="mt-3 rounded-lg border border-pine-100 bg-pine-50 px-3 py-2 text-sm text-pine-800">{notice}</div> : null}
+          {adoptConflict ? (
+            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950" role="alert">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong>{adoptConflict.label}系统候选或记录已更新，未覆盖人工内容、审核状态未改变</strong>
+                <button className="button-secondary h-7 px-2 text-[11px]" onClick={() => { setAdoptConflict(null); void refreshWorkspace(); }} type="button">
+                  <RefreshCw size={12} />刷新加载最新候选与版本
+                </button>
+              </div>
+              <p className="mt-1">{adoptConflict.message}</p>
+              <div className="mt-2 grid gap-2 md:grid-cols-2">
+                <div className="rounded border border-amber-200 bg-white p-2">
+                  <p className="text-[10px] font-semibold text-slate-500">当前窗口看到的系统候选</p>
+                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] text-slate-700">{adoptConflict.localSnapshot.ai_generated_content || "（空）"}</pre>
+                </div>
+                <div className="rounded border border-amber-200 bg-white p-2">
+                  <p className="text-[10px] font-semibold text-slate-500">服务端最新系统候选 / 当前人工最终内容</p>
+                  <pre className="mt-1 whitespace-pre-wrap break-words text-[11px] text-slate-800">{`最新候选：\n${adoptConflict.serverAiDraft || "（空）"}\n\n当前人工稿：\n${adoptConflict.serverFinalContent || "（空）"}`}</pre>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
         <div className={`grid min-w-0 items-start gap-4 p-4 sm:p-5 ${inputPanelOpen ? "lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]" : ""}`}>
           {/* F10: one grid child. The toggle stays in an always-visible header and only the panel

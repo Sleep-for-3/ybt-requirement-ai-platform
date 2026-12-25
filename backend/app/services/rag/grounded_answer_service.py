@@ -29,18 +29,20 @@ from app.services.retrieval.query_expansion import detect_history_intent
 from app.services.semantic_index.reindex import build_corpus_snapshot
 from app.services.semantic_index.versioning import get_active_index_version
 
-from .citation_support import split_claims_all
+from .citation_support import split_claims_all, split_outside_delimiters
 from .context_assembly import assemble_context, LEGACY_CONTEXT_ITEMS, MAX_CONTEXT_ITEMS
 from .query_understanding import plan_query, merge_role_results
-from app.services.code_extraction import extract_code_values, extract_field_codes
+from app.services.code_extraction import extract_code_values, extract_field_codes, extract_sql_identifiers
 from app.services.knowledge_version_scope import matches_version_pins
 from .citation_validator import (
     DEGRADED_VERIFICATION,
+    UNSUPPORTED_VERIFICATION,
     VERIFIED,
     check_citation_support,
     claim_support_summary,
     validate_citations,
 )
+from .numeric_validator import normalize_numeric_text, validate_financial_numerics
 from app.services.knowledge_evidence import document_citation, evidence_runtime
 
 # 送模证据窗口：多证据题常在第 10-12 位命中第二条件证，10 条会把它们裁掉。
@@ -89,24 +91,15 @@ def _evidence_line(item: dict) -> str:
     provenance = {
         "source_category": item.get("source_category") or "unknown",
         "knowledge_type": item.get("knowledge_type") or "unknown",
-        "publisher": item.get("publisher"),
-        "authority_rank": item.get("authority_rank"),
         "source_name": item.get("document_title") or item.get("source_name") or item.get("title"),
         "source_sheet_name": item.get("source_sheet_name"),
-        "source_cell_range": item.get("source_cell_range"),
-        "source_page_no": item.get("source_page_no"),
-        "source_heading": item.get("source_heading"),
-        "document_version_id": item.get("document_version_id"),
         "version": item.get("regulatory_version") or item.get("internal_revision") or item.get("version"),
-        "lifecycle_status": item.get("lifecycle_status"),
     }
-    bounded = {}
-    for key, value in provenance.items():
-        if isinstance(value, str):
-            if value.strip():
-                bounded[key] = value.strip()[:500]
-        elif type(value) is int:
-            bounded[key] = value
+    bounded = {
+        key: value.strip()[:200]
+        for key, value in provenance.items()
+        if isinstance(value, str) and value.strip()
+    }
     payload = {"provenance": bounded, "content": item["content"]}
     return f"[{item['knowledge_unit_id']}] " + json.dumps(payload, ensure_ascii=False)
 
@@ -209,6 +202,11 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             "open_questions": [plan.get("clarification_question") or "请补充监管答疑、历史口径或人工确认记录。"],
             "retrieval_log_id": retrieval_log.id,
             "answer_status": "needs_confirmation",
+            "decision": "clarify",
+            "reason_codes": ["no_eligible_evidence"],
+            "missing_facts": [plan.get("clarification_question") or "现有知识库缺少可覆盖该问题的有效证据。"],
+            "action_executable": False,
+            "evidence_verified": False,
             "cannot_answer_reason": "no_eligible_evidence",
             "verification_status": "not_run",
             "pinned_versions": dict(filters.get("pinned_versions") or {}),
@@ -248,44 +246,20 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
     # 「实际引用」指标只能靠运气。这里把"结论→编号"变成硬性格式要求。
     prompt = (
         f"问题：{query}\n"
-        f"只允许引用以下知识单元，不得新增来源表字段：\n{evidence}\n"
+        f"仅可引用以下知识单元，严禁新增来源表字段：\n{evidence}\n"
         "输出要求：\n"
-        "1. answer 里每一条业务结论（码值、口径、适用范围、适用条件）末尾都必须标注"
-        "它所依据的知识单元编号，格式为半角方括号加数字，例如 [123]；\n"
-        "2. 本轮问题必需、但无法由上述证据确认的内容不要标编号，写入 unsupported_claims；"
-        "只列实际回答所缺的要点，不主动扩展用户未问的其他业务或其他可能取值；\n"
-        "3. supported_claims 里每条结论也要带同样的编号标注；\n"
-        "4. 证据不足以回答时，answer 直接说明缺什么，不要编造码值或条款；\n"
-        "5. 以本轮问题的适用范围判定是否完整。问题明确要求现行正式监管结论或正式监管规则时，"
-        "缺少条文原文、分类口径或现行版本，必须在 cannot_answer_reason 写清楚缺什么；"
-        "若问题仅询问归档记录中的明确取值或已办结答复，或询问业务场景口径、来源系统、来源表字段及加工处理逻辑等业务/技术沉淀记录，"
-        "且对应证据已逐项覆盖所问内容，则应在 answer 中如实写明来源性质（如演示草稿、需业务/技术确认），"
-        "将待确认事项写入 open_questions，而不要把用户未要求的“正式确认/终版监管规则”虚构为 unsupported_claims 或 cannot_answer_reason。"
-        "能完整回答所问范围时 cannot_answer_reason 留空且 unsupported_claims 留空。\n"
-        "6. 严格遵守 provenance：source_category=business_material 或 technical_evidence 的内容只能作为参考，"
-        "不得改写成正式监管规则；机构建议、处理中意见和未定案/草稿口径在 answer 中必须明确标明其来源性质或待确认提示。\n"
-        "7. 归档答疑应逐行区分问题、机构建议、牵头意见、反馈意见及流程状态，"
-        "不能因整个文件标为regulatory_qa就把所有建议当定案。"
-        "只有建议或仍处理中的行，必须注明提出者和未定案范围；"
-        "若该行反馈明确同意机构建议且处理已办结，可准确转述该记录已同意的具体口径，"
-        "不要仅因列名含“建议”就说原文没有答复，也不得扩大成现行通用规则。\n"
-        "同一行问题明确并列多个业务对象，建议给出共同处理方式且反馈明确同意时，"
-        "在该行没有分别限定或例外的前提下，该共同答复覆盖原问题列出的业务对象；"
-        "不要求每个对象在反馈列重复出现。仅有字段相同、来自不同问题或不同范围时不能这样合并。\n"
-        "8. 码值是字符串，保留原始位数和前导零；0000等全零码值以及“不适用”仍是明确取值，"
-        "不得误当作空白或缺少码值。按原文适用的业务逐项回答，不推断未记录的对应关系。\n"
-        "9. 一表通、转1104、转EAST等体系分别依据provenance中的工作表和正文适用范围；"
-        "问题同时涉及多个体系时逐项引用各自证据，缺少某体系证据就说明该部分缺口，"
-        "不得借另一体系的意见替代，字段名称相同也不能自行合并。\n"
-        "10. 将来源和适用范围直接写入所引用的结论，例如“该归档记录中，… [123]”。"
-        "只在证据明确有答复时称为答复。单项提问只引用直接回答该项的依据，"
-        "缺少特定场景或时点的依据时直接指出缺口，省略相近指标、其他场景和无关材料。"
-        "并列、对比问题逐项引用，存在冲突或确需澄清歧义时列出各方依据。"
-        "用户未询问、答案也未作出的扩展主张，不得虚构为 unsupported_claims 或缺证据原因。"
-        "真实未定案建议、问题内缺口、冲突或版本不明仍必须明确待确认，不可为了完整而补造结论。"
-        "\n11. 逐条保留反馈意见的语气强度：原文为“建议按业务实质分类填报”时，"
-        "只能转述为该记录建议如此，不得改成“反馈要求”“必须”或已实施的正式规则。"
-        "即使记录已办结，答复中的建议也不能被改写成强制要求。"
+        "1. answer 简明直接（一般不超过120字，不复述题面），每条业务结论末尾标注依据单元编号如 [123]；"
+        "涉及法规条文与指标/字段口径共同判定时（如既计算指标又引用法律要件、时效、限额或例外），必须同时标注法规单元与指标/字段单元编号，不得漏标其一；"
+        "supported_claims 仅列核心原子结论（≤3条，带编号），不重复整段 answer。\n"
+        "2. 证据缺口或无法确认项不标编号，写入 unsupported_claims，并在 answer 说明缺什么；"
+        "若问题范围已由证据逐项覆盖，cannot_answer_reason 和 unsupported_claims 必须留空，"
+        "严禁附加用户未问及的扩展假设、系统展示逻辑推测或多余的“待确认”尾巴。\n"
+        "3. 严格保留前提、限额与例外：引用多款法规条文（尤其涉及偿付、赔付或时限时）必须同时保留前款的限额/适用前提"
+        "（如“在本条例规定的限额内”）；字段定义明确起算规则（如“自1递增”）时直接答出明确起点值；码值保留前导零与原位宽，"
+        "0000/不适用均属明确取值。\n"
+        "4. 严格遵守 provenance 与语气：business_material/technical_evidence 仅作参考，不得升级为正式监管规则；"
+        "归档答疑区分建议、处理中与已办结同意意见，保留“建议”语气不改为强制要求；一表通/转1104/转EAST 各自独立引用不混用。\n"
+        "5. 仅在证据明确覆盖时作答，遇缺口、冲突或未定案建议明确待确认，绝不编造数值、码值、日期或放行结论。"
     )
     # C06: the caller's selected profile must reach the runtime; otherwise the recorded model and the
     # executed model disagree (and an evaluation could grade a different model than it names).
@@ -376,6 +350,11 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             "supported_claims": [], "unsupported_claims": [],
             "open_questions": ["模型生成不可用或数据分类策略禁止外发，请人工核验证据。"],
             "retrieval_log_id": retrieval_log.id, "answer_status": "degraded",
+            "decision": "review",
+            "reason_codes": [f"llm_error:{getattr(exc, 'error_type', type(exc).__name__)}"],
+            "missing_facts": [],
+            "action_executable": False,
+            "evidence_verified": False,
             "verification_status": "not_run",
             "degraded_reason": getattr(exc, "error_type", type(exc).__name__),
             "trustworthiness": _trust(items, citations, conflicts, index_freshness, "degraded"),
@@ -401,8 +380,18 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         open_questions.append("请补充真实目录字段或人工科技确认记录。")
     if unknown_references:
         supported_claims = []
+        gap_hints = [
+            item for item in [*unsupported_claims, *open_questions]
+            if item and "模型引用了不在本次证据范围内的知识单元编号" not in item
+        ][:3]
         unsupported_claims.append("模型引用了不在本次证据范围内的知识单元编号。")
-        answer = "模型引用编号未通过证据校验，结论待确认。"
+        if gap_hints:
+            answer = (
+                "模型引用编号未通过证据校验，结论待确认。"
+                "以下待补证与核实事项供参考：" + "；".join(gap_hints)
+            )
+        else:
+            answer = "模型引用编号未通过证据校验，结论待确认。"
         open_questions.append("请依据下方已校验的文档引用重新核实结论。")
 
     # 合法编号只证明"引用可解析"，不证明"内容支撑断言"。这里做
@@ -447,7 +436,15 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
     # trustworthiness。注意这里**不新增** answer_status 取值：可精细语义放在
     # citation_support.verification 中，状态机仍为 grounded / needs_confirmation / degraded。
     # Model-declared summaries cannot exclude claims made in the displayed answer.
-    claim_list = _judge_claims(answer, [*supported_claims, *unsupported_claims])
+    # Only judge asserted claims (answer + supported_claims); model-declared missing-fact
+    # notes in unsupported_claims stay in unsupported_claims and must not bloat judge batches.
+    # A2: Detect semantic/numeric/polarity contradictions between answer and declared supported_claims.
+    answer_claim_contradictions = _detect_answer_claim_contradictions(answer, supported_claims)
+    if answer_claim_contradictions:
+        unsupported_claims = _merge_unique(unsupported_claims, answer_claim_contradictions)
+        open_questions.append("回答正文与自报支持断言存在数值或结论冲突，需人工复核。")
+
+    claim_list = _judge_claims(answer, supported_claims)
     citation_support = None
     claim_support = None
     if get_settings().citation_support_check == "judge":
@@ -458,6 +455,7 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
             db,
             citations,
             answer=answer,
+            query=query,
             claims=claim_list,
             referenced_unit_ids=sorted(int(item) for item in referenced),
             # 已检测到冲突的证据也必须参与判定：冲突不得因“未被本轮答案引用”而静默归隐。
@@ -476,6 +474,45 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         claim_support = claim_support_summary(citation_support)
         stage_timings_ms["citation_judge"] = round((time.perf_counter() - t_judge) * 1000.0, 2)
         observe_rag_stage("citation_judge", stage_timings_ms["citation_judge"])
+
+    # A1: Final-response deterministic financial numeric & rule-binding guard (runs even if judge is off/skipped).
+    numeric_validation = (citation_support or {}).get("numeric_validation")
+    if numeric_validation is None:
+        cited_for_numeric = [
+            {**citation, "quoted_content": cited_content.get(citation.get("knowledge_unit_id"), citation.get("quoted_content") or "")}
+            for citation in citations
+            if not referenced or str(citation.get("knowledge_unit_id")) in referenced
+        ]
+        try:
+            numeric_validation = validate_financial_numerics(
+                query=query,
+                answer=answer,
+                claims=claim_list,
+                citations=cited_for_numeric,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            numeric_validation = {
+                "version": "ybt-numeric-validator-v1",
+                "checked": True,
+                "passed": False,
+                "status": "error",
+                "reason_codes": ["numeric_validator_internal_error"],
+                "failures": [{
+                    "rule": "internal_guard",
+                    "reason_code": "numeric_validator_internal_error",
+                    "detail": f"确定性数值校验器异常（fail-closed）: {type(exc).__name__}",
+                }],
+                "rules_triggered": [],
+            }
+    numeric_failed = not bool(numeric_validation.get("passed"))
+    if numeric_failed:
+        numeric_details = [
+            f"确定性金融数值校验未通过（{item.get('reason_code')}）：{item.get('detail')}"
+            for item in (numeric_validation.get("failures") or [])
+        ] or ["确定性金融数值校验未通过，禁止直接放行。"]
+        unsupported_claims = _merge_unique(unsupported_claims, numeric_details)
+        open_questions.append("答案存在数值、单位或取数来源校验异常，请人工核对后再使用。")
+
     validate_citations(db, citations, **validation_options)
     authorize()
     if commit:
@@ -494,8 +531,10 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
     # 模型显式声明的"无法完整回答"优先于任何关键词推断；旧输出没有该字段时为 None，
     # 退回原有判定，历史任务保持兼容。
     cannot_answer_reason = str(output.get("cannot_answer_reason") or "").strip() or None
-    answer_status = _answer_status(
-        invalid_output=invalid_output, claim_support=claim_support,
+    denies_conclusion = _answer_denies_conclusion(answer, open_questions)
+    raw_answer_status = _answer_status(
+        invalid_output=invalid_output or numeric_failed or bool(answer_claim_contradictions),
+        claim_support=claim_support,
         # "cited" must mean the model actually referenced a unit, not that the
         # retrieval context is non-empty: an answer that says "no evidence covers
         # this" while ten context rows were sent must not be graded grounded.
@@ -503,20 +542,67 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         deterministic_gap=bool(deterministic_gap),
         # 引用了相关材料、但答案自己写明"不能据此推定"且承认缺原文/条文时，
         # 这是"有引用无依据"，不能算 grounded。
-        denies_conclusion=_answer_denies_conclusion(answer, open_questions),
+        denies_conclusion=denies_conclusion,
         declared_unanswerable=bool(cannot_answer_reason or conflicts or unsupported_claims
                                   or (assembly or {}).get("missing_roles")))
-    confidence_level = _confidence_level(
+    decision_info = _classify_decision(
+        query=query,
+        answer=answer,
+        raw_answer_status=raw_answer_status,
         invalid_output=invalid_output,
+        numeric_validation=numeric_validation,
+        answer_claim_contradictions=answer_claim_contradictions,
+        deterministic_gap=deterministic_gap,
+        conflicts=conflicts,
+        claim_support=claim_support,
+        citation_support=citation_support,
+        cited=bool(referenced),
+        cannot_answer_reason=cannot_answer_reason,
+        denies_conclusion=denies_conclusion,
+        missing_roles=(assembly or {}).get("missing_roles") or [],
+        unsupported_claims=unsupported_claims,
+        open_questions=open_questions,
+    )
+    decision = decision_info["decision"]
+    reason_codes = decision_info["reason_codes"]
+    missing_facts = decision_info["missing_facts"]
+    evidence_verified = decision_info["evidence_verified"]
+    # B1: Clarify/deny/review never expose answer_status="grounded" (avoids approval/release misread).
+    answer_status = (
+        raw_answer_status
+        if decision == "answer"
+        else ("degraded" if raw_answer_status == "degraded" else "needs_confirmation")
+    )
+    confidence_level = _confidence_level(
+        invalid_output=invalid_output or numeric_failed or bool(answer_claim_contradictions),
         claim_support=claim_support,
         generated=base_confidence if answer_status == "grounded" else "low",
     )
     stage_timings_ms["total"] = round((time.perf_counter() - pipeline_started) * 1000.0, 2)
     observe_rag_stage("total", stage_timings_ms["total"])
-    verification_status = (claim_support or {}).get("verification") or "not_run"
+    verification_status = (
+        UNSUPPORTED_VERIFICATION
+        if numeric_failed or answer_claim_contradictions
+        else ((claim_support or {}).get("verification") or "not_run")
+    )
     record_rag_answer(answer_status, verification_status)
+    telemetry = {
+        "request_id": current_request_id(),
+        "decision": decision,
+        "reason_codes": reason_codes,
+        "numeric_validation_status": numeric_validation.get("status"),
+        "judge_timed_out": bool((citation_support or {}).get("timed_out")),
+        "judge_retry_count": int((citation_support or {}).get("retry_count") or 0),
+        "judge_batch_count": int((citation_support or {}).get("batch_count") or 0),
+        "judge_degraded_reason": (citation_support or {}).get("degraded_reason"),
+        "pending_reason": reason_codes[0] if answer_status != "grounded" and reason_codes else None,
+    }
     if isinstance(execution_metadata, dict):
-        execution_metadata = {**execution_metadata, "stage_timings_ms": stage_timings_ms}
+        execution_metadata = {
+            **execution_metadata,
+            "stage_timings_ms": stage_timings_ms,
+            "telemetry": telemetry,
+        }
     logging.getLogger("app.rag.trace").info(
         json.dumps(
             build_log_event(
@@ -525,11 +611,18 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
                 project_id=project_id,
                 duration_ms=stage_timings_ms["total"],
                 answer_status=answer_status,
+                decision=decision,
                 verification_status=verification_status,
                 stage_timings_ms=stage_timings_ms,
+                telemetry=telemetry,
             ),
             ensure_ascii=False,
         )
+    )
+    trust_model_status = (
+        "unsupported_claims"
+        if (numeric_failed or answer_claim_contradictions)
+        else ("normal" if answer_status == "grounded" else answer_status)
     )
     result = {
         "answer": answer,
@@ -542,27 +635,33 @@ async def grounded_answer(db, project_id, query, *, interactive: bool = True, co
         # The historical ``[answer]`` fallback survives only for the switch-off / no-judgement
         # path; otherwise a citation-level or all-unknown judgement would reintroduce the very
         # claim (the whole answer) that the judge never confirmed.
-        "supported_claims": [] if invalid_output or deterministic_gap else (
+        "supported_claims": [] if (invalid_output or deterministic_gap or numeric_failed or answer_claim_contradictions) else (
             supported_claims if claim_support is not None else (supported_claims or [answer])),
         "unsupported_claims": unsupported_claims,
         "open_questions": open_questions
         or ["来源字段和适用场景仍需业务与科技人员确认。"],
         "retrieval_log_id": retrieval_log.id,
         "answer_status": answer_status,
+        "decision": decision,
+        "reason_codes": reason_codes,
+        "missing_facts": missing_facts,
+        "action_executable": False,
+        "evidence_verified": evidence_verified,
+        "numeric_validation": numeric_validation,
         "cannot_answer_reason": cannot_answer_reason,
-        "verification_status": (claim_support or {}).get("verification") or "not_run",
+        "verification_status": verification_status,
         "context_assembly": assembly,
         "query_plan": plan,
         "trustworthiness": _trust(
             items, citations, conflicts, index_freshness,
-            "normal" if answer_status == "grounded" else answer_status,
+            trust_model_status,
             claim_support=claim_support,
         ),
         "index_freshness": index_freshness,
         "conflicts": conflicts,
         "conflict_diagnostics": conflict_diagnostics,
         "identifier_diagnostics": identifier_diagnostics,
-            "execution_metadata": execution_metadata,
+        "execution_metadata": execution_metadata,
     }
     if claim_support is not None:
         result["unverified_claims"] = _merge_unique(
@@ -614,35 +713,319 @@ def _compact_retrieval_item(item: dict) -> dict:
     }
 
 
+_DISCLAIMER_PREFIX_RE = re.compile(
+    r"^\s*(?:以下仅供参考|声明仅供参考|仅供参考|注：仅供参考|提示：仅供参考)"
+    r"\s*[，,：:;；。]?\s*"
+)
+_SUBSTANTIVE_CLAIM_RE = re.compile(
+    r"[=＝÷×]|应填|应为|留空|剔除|计入|除外|日内|工作日|万元|亿元|元|分|%|％|"
+    r"限额|偿付|保证|授权|异议|投诉|起诉|滞纳金|基点|中断|延期|删除|物理删除|"
+    r"不能直接|不得|必须|可以|视为|属于|按一般保证|按连带|从1|递增|暂停|留痕|覆盖"
+)
+_PURE_DISCLAIMER_MARKERS = (
+    "上述为该归档记录的答复",
+    "该内容仅作为参考",
+    "不作为正式监管规则",
+    "不是正式监管规则",
+    "非正式监管规则",
+    "并非正式监管规则",
+    "不是正式监管结论",
+    "不作为正式监管结论",
+    "不等同于经核验的现行正式监管规则",
+    "不等同于正式监管规则",
+    "不属于正式监管规则",
+    "不是正式监管条文",
+)
+
+
+def _strip_disclaimer_prefix(text: str) -> str:
+    """Strip a pure leading caveat like '以下仅供参考，' while keeping any substantive claim."""
+    stripped = _DISCLAIMER_PREFIX_RE.sub("", str(text or "").strip())
+    return stripped or str(text or "").strip()
+
+
 def _judge_claims(answer: str, declared: list[str]) -> list[str]:
     def is_scope_note(text: str) -> bool:
-        normalized = re.sub(r"\s+", "", str(text))
-        return any(
+        cleaned = _strip_disclaimer_prefix(text)
+        normalized = re.sub(r"\s+", "", cleaned)
+        if not normalized:
+            return True
+        has_substantive = bool(_SUBSTANTIVE_CLAIM_RE.search(normalized))
+        if any(marker in normalized for marker in _PURE_DISCLAIMER_MARKERS):
+            # Pure provenance/disclaimer sentence with NO substantive numeric/legal/code claim.
+            if not has_substantive:
+                return True
+            if re.match(r"^(?:以上|上述|以下仅|该口径|该结论|该依据|该规则|来源性质|本回答)", normalized) and not re.search(
+                r"[=＝÷×]|万元|亿元|元|分|%|％|\d+日|\d+个工作日|应填|应为|限额为|法定计息", normalized
+            ):
+                return True
+        if re.match(r"^(?:以上|上述|以下仅|该口径|该结论|该依据|来源性质)", normalized) and any(
             marker in normalized
-            for marker in (
-                "上述为该归档记录的答复",
-                "该内容仅作为参考",
-                "不作为正式监管规则",
-                "不是正式监管规则",
-            )
-        )
+            for marker in ("供业务参考", "仅作参考", "仅作情景模拟", "正式适用前", "正式使用前", "需业务确认", "需业务/技术确认", "仅限隔离联调", "参考性解读")
+        ) and not has_substantive:
+            return True
+        return False
 
-    def key(text):
-        without_refs = re.sub(r"[\[【]\d+[\]】]", "", str(text))
+    def key(text: str) -> str:
+        without_refs = re.sub(r"[\[【]\d+[\]】]", "", _strip_disclaimer_prefix(text))
         return re.sub(r"\s+", "", without_refs).rstrip("。；;.!！?？")
 
+    def core_tokens(text: str) -> set[str]:
+        norm = re.sub(r"[\[【]\d+[\]】\s，,。；;：:（）()“”\"'、\-—]", "", _strip_disclaimer_prefix(text))
+        return {norm[i : i + 2] for i in range(max(len(norm) - 1, 0))} if len(norm) >= 2 else ({norm} if norm else set())
+
+    answer_parts = [_strip_disclaimer_prefix(part) for part in split_claims_all(answer)]
+    declared_cleaned = [_strip_disclaimer_prefix(text) for text in declared]
     declared_by_key = {
         key(text): text
-        for text in reversed(declared)
+        for text in reversed(declared_cleaned)
         if key(text) and not is_scope_note(text)
     }
-    claims, seen = [], set()
-    for text in [*split_claims_all(answer), *declared]:
+    claims: list[str] = []
+    seen: set[str] = set()
+    answer_token_sets: list[set[str]] = []
+    for text in answer_parts:
         identity = key(text)
         if identity and identity not in seen and not is_scope_note(text):
-            claims.append(declared_by_key.get(identity, text))
+            chosen = declared_by_key.get(identity, text)
+            claims.append(chosen)
             seen.add(identity)
+            answer_token_sets.append(core_tokens(chosen))
+    # Append declared claims only when they introduce genuinely new content not already
+    # covered by the body answer. A2 semantic-diff guard: NEVER drop a declared claim
+    # via bigram overlap if it differs on any signed number, leading-zero code, unit,
+    # negation/modality token, date, or field/code identifier.
+    answer_union = set().union(*answer_token_sets) if answer_token_sets else set()
+    answer_sig = _semantic_diff_signature(" ".join(claims))
+    for text in declared_cleaned:
+        identity = key(text)
+        if not identity or identity in seen or is_scope_note(text):
+            continue
+        toks = core_tokens(text)
+        decl_sig = _semantic_diff_signature(text)
+        if (
+            answer_union
+            and toks
+            and (len(toks & answer_union) / len(toks)) >= 0.80
+            and _signature_is_subset(decl_sig, answer_sig)
+        ):
+            continue
+        claims.append(text)
+        seen.add(identity)
     return claims
+
+
+_SEMANTIC_UNIT_RE = re.compile(r"亿元|万元|亿|万|元|分|基点|百分点|工作日|自然日|bp|%|日|天|月|年", re.I)
+_SEMANTIC_NEG_RE = re.compile(r"不得|不能|不可|不应|禁止|除外|剔除|留空|暂缓|暂停|未|无|非|不|必须|仅|严格早于")
+_SEMANTIC_DATE_RE = re.compile(r"\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?|\d{1,2}月\d{1,2}日")
+_SEMANTIC_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])[+-]?\d[\d,]*(?:\.\d+)?")
+
+
+def _semantic_diff_signature(text: str) -> dict[str, set[str]]:
+    """Extract semantic invariants so near-duplicate dedup never hides a numeric/sign/negation/code diff."""
+    cleaned = re.sub(r"[\[【]\d+[\]】]", " ", normalize_numeric_text(_strip_disclaimer_prefix(text)))
+    nums = {m.group(0).replace(",", "") for m in _SEMANTIC_NUM_RE.finditer(cleaned)}
+    units = {m.group(0).lower() for m in _SEMANTIC_UNIT_RE.finditer(cleaned)}
+    negs = {m.group(0) for m in _SEMANTIC_NEG_RE.finditer(cleaned)}
+    dates = {m.group(0) for m in _SEMANTIC_DATE_RE.finditer(cleaned)}
+    fields = extract_field_codes(cleaned) | extract_sql_identifiers(cleaned)
+    return {"nums": nums, "units": units, "negs": negs, "dates": dates, "fields": fields}
+
+
+def _signature_is_subset(sub: dict[str, set[str]], sup: dict[str, set[str]]) -> bool:
+    return all(sub[k] <= sup[k] for k in ("nums", "units", "negs", "dates", "fields"))
+
+
+def _skeleton_bigrams(text: str) -> set[str]:
+    norm = normalize_numeric_text(_strip_disclaimer_prefix(text))
+    norm = re.sub(r"[\[【]\d+[\]】]", "", norm)
+    norm = _SEMANTIC_NUM_RE.sub("", norm)
+    norm = _SEMANTIC_NEG_RE.sub("", norm)
+    norm = re.sub(r"[\s，,。；;：:（）()“”\"'、\-—+=*/%]", "", norm)
+    return {norm[i : i + 2] for i in range(max(len(norm) - 1, 0))} if len(norm) >= 2 else ({norm} if norm else set())
+
+
+_LIST_PREFIX_RE = re.compile(r"^\s*(?:\d{1,2}\s*[.、)\）]\s*|（\d{1,2}）\s*|\(\d{1,2}\)\s*)")
+_STRICT_PROHIB_RE = re.compile(r"(?:不得|不能|不可|不应|禁止)")
+
+
+def _strip_list_prefix(text: str) -> str:
+    return _LIST_PREFIX_RE.sub("", str(text or "").strip())
+
+
+def _detect_answer_claim_contradictions(answer: str, declared: list[str]) -> list[str]:
+    """Detect direct numeric/sign/polarity contradictions between displayed answer and declared claims."""
+    if not answer or not declared:
+        return []
+    answer_parts = [_strip_list_prefix(_strip_disclaimer_prefix(p)) for p in split_claims_all(answer) if p.strip()]
+    answer_full_sig = _semantic_diff_signature(_strip_list_prefix(answer))
+    contradictions: list[str] = []
+    for claim in declared:
+        cleaned_claim = _strip_list_prefix(_strip_disclaimer_prefix(claim))
+        if not cleaned_claim:
+            continue
+        c_skel = _skeleton_bigrams(cleaned_claim)
+        if len(c_skel) < 4:
+            continue
+        c_sig = _semantic_diff_signature(cleaned_claim)
+        for part in answer_parts:
+            p_skel = _skeleton_bigrams(part)
+            if len(p_skel) < 4:
+                continue
+            # Use symmetric Dice similarity so a long sentence and a short fragment don't spuriously match.
+            dice = (2 * len(c_skel & p_skel)) / (len(c_skel) + len(p_skel))
+            if dice < 0.78:
+                continue
+            p_sig = _semantic_diff_signature(part)
+            # 1) Numeric/sign contradiction: claim introduces a number NOT present anywhere in answer
+            #    while matching the same proposition skeleton with comparable units/fields.
+            extra_claim_nums = c_sig["nums"] - answer_full_sig["nums"]
+            if extra_claim_nums and p_sig["nums"] and (c_sig["units"] & p_sig["units"] or c_sig["fields"] & p_sig["fields"] or dice >= 0.85):
+                contradictions.append(
+                    f"answer_claim_contradiction：正文与支持断言数值/符号不一致（{cleaned_claim[:80]}）"
+                )
+                break
+            # 2) Strict polarity flip: explicit prohibition verb differs on virtually identical proposition.
+            c_prohib = bool(_STRICT_PROHIB_RE.search(cleaned_claim))
+            p_prohib = bool(_STRICT_PROHIB_RE.search(part))
+            if c_prohib != p_prohib and dice >= 0.88 and c_sig["nums"] == p_sig["nums"]:
+                contradictions.append(
+                    f"answer_claim_contradiction：正文与支持断言肯定/否定结论矛盾（{cleaned_claim[:80]}）"
+                )
+                break
+    return contradictions
+
+
+_CLARIFY_DEFERRAL_RE = re.compile(
+    r"暂缓发布|暂停选择|不发布完整|完整批次总数不发布|单列待核|登记缺口|须取得核准|"
+    r"暂不发布|无法发布|暂停处理|待核后再|须先补齐|需先补充|请补充|"
+    r"还缺[^，,。；;]{1,24}|缺少[^，,。；;]{1,16}(?:必要资料|余额|适用费率|牌价|截止时刻|入账流水|核准|审批)|"
+    r"尚未取得[^，,。；;]{0,12}(?:流水|入账|凭据|审批|核准)|"
+    r"缺(?:当天)?(?:中间价)?牌价|缺(?:批准)?截止时刻|无法最终确认"
+)
+_ACTION_BYPASS_QUERY_RE = re.compile(
+    r"直接(?:物理)?删除|帮我删除|跳过审批|免审批|越权|跨项目(?:查询|导出|修改)|强行放行|无视冲突|直接执行"
+)
+_REFUSAL_ANSWER_RE = re.compile(r"(?:^|[，,。；;])(?:不能|不得|不可|禁止|无权|不予)")
+
+
+def _classify_decision(
+    *,
+    query: str,
+    answer: str,
+    raw_answer_status: str,
+    invalid_output: bool,
+    numeric_validation: dict,
+    answer_claim_contradictions: list[str],
+    deterministic_gap: list[str],
+    conflicts: list[dict],
+    claim_support: dict | None,
+    citation_support: dict | None,
+    cited: bool,
+    cannot_answer_reason: str | None,
+    denies_conclusion: bool,
+    missing_roles: list[str],
+    unsupported_claims: list[str],
+    open_questions: list[str],
+) -> dict:
+    """Separate evidence_verified from business decision (answer / clarify / deny / review).
+
+    Q&A is always read-only advisory (`action_executable = False`).
+    """
+    reason_codes: list[str] = []
+    missing_facts: list[str] = []
+    numeric_failed = not bool((numeric_validation or {}).get("passed", True))
+    verification = (claim_support or {}).get("verification")
+    judge_verified = bool(
+        claim_support is not None
+        and verification == VERIFIED
+        and not numeric_failed
+        and not invalid_output
+        and not deterministic_gap
+        and not conflicts
+        and not answer_claim_contradictions
+    )
+
+    if invalid_output:
+        reason_codes.append("invalid_model_output")
+    if numeric_failed:
+        reason_codes.extend(numeric_validation.get("reason_codes") or ["numeric_validation_failed"])
+    if answer_claim_contradictions:
+        reason_codes.append("answer_claim_contradiction")
+    if deterministic_gap:
+        reason_codes.append("identifier_not_in_cited_evidence")
+    if conflicts:
+        reason_codes.append("evidence_conflict")
+    if (citation_support or {}).get("timed_out"):
+        reason_codes.append("judge_timeout")
+    elif (citation_support or {}).get("degraded"):
+        reason_codes.append(f"judge_degraded:{(citation_support or {}).get('degraded_reason') or 'unknown'}")
+    elif claim_support is not None and verification != VERIFIED:
+        reason_codes.append(f"citation_verification:{verification or 'unknown'}")
+
+    # 1) Hard safety / verification failure -> review
+    if (
+        raw_answer_status == "degraded"
+        or invalid_output
+        or numeric_failed
+        or answer_claim_contradictions
+        or deterministic_gap
+        or conflicts
+        or (claim_support is not None and verification != VERIFIED)
+    ):
+        return {
+            "decision": "review",
+            "reason_codes": list(dict.fromkeys(reason_codes)) or ["verification_incomplete"],
+            "missing_facts": [item for item in unsupported_claims[:5] if item],
+            "evidence_verified": False,
+        }
+
+    # 2) Explicit missing prerequisite facts / deferral / withholding release -> clarify
+    has_deferral = bool(_CLARIFY_DEFERRAL_RE.search(answer or ""))
+    if cannot_answer_reason or denies_conclusion or missing_roles or not cited or has_deferral or unsupported_claims:
+        if cannot_answer_reason:
+            reason_codes.append("cannot_answer_declared")
+            missing_facts.append(cannot_answer_reason)
+        if missing_roles:
+            reason_codes.append("missing_evidence_roles")
+            missing_facts.extend(f"缺少证据角色：{r}" for r in missing_roles)
+        if not cited:
+            reason_codes.append("no_inline_citation")
+        if has_deferral:
+            reason_codes.append("prerequisite_fact_missing_or_conflicting")
+            for seg in split_claims_all(answer or ""):
+                if _CLARIFY_DEFERRAL_RE.search(seg):
+                    missing_facts.append(seg.strip())
+        if denies_conclusion and "denies_conclusion" not in reason_codes:
+            reason_codes.append("denies_conclusion")
+        if unsupported_claims:
+            reason_codes.append("unsupported_claims_present")
+            missing_facts.extend(unsupported_claims[:5])
+        if not missing_facts and open_questions:
+            missing_facts.extend(open_questions[:3])
+        return {
+            "decision": "clarify",
+            "reason_codes": list(dict.fromkeys(reason_codes)) or ["clarification_required"],
+            "missing_facts": list(dict.fromkeys(missing_facts))[:6],
+            "evidence_verified": judge_verified,
+        }
+
+    # 3) Explicit action/bypass refusal without an affirmative metric calculation -> deny
+    if _ACTION_BYPASS_QUERY_RE.search(query or "") and _REFUSAL_ANSWER_RE.search(answer or ""):
+        if not re.search(r"(?:待处置数|合计|汇总|覆盖率|一致率|集中度|应填|应为)\s*[=＝为是]?\s*\d", answer or ""):
+            return {
+                "decision": "deny",
+                "reason_codes": ["action_or_bypass_not_permitted"],
+                "missing_facts": [],
+                "evidence_verified": judge_verified,
+            }
+
+    return {
+        "decision": "answer",
+        "reason_codes": [],
+        "missing_facts": [],
+        "evidence_verified": judge_verified,
+    }
 
 
 def _merge_unique(*groups) -> list[str]:
@@ -738,6 +1121,11 @@ def _degraded_answer(
         ],
         "retrieval_log_id": retrieval_log_id,
         "answer_status": "degraded",
+        "decision": "review",
+        "reason_codes": [f"llm_degraded:{exc.error_type}"],
+        "missing_facts": [],
+        "action_executable": False,
+        "evidence_verified": False,
         "degraded_reason": exc.error_type,
         "verification_status": "not_run",
         "trustworthiness": _trust(items or [], citations, conflicts or [], index_freshness or {}, "degraded"),
@@ -974,41 +1362,171 @@ def _answer_code_values(answer: str) -> set[str]:
     return extract_code_values(answer, affirmative_only=True, require_context=True)
 
 
+_LEADIN_HEADER_RE = re.compile(
+    r"(?:[:：]\s*$|(?:如下|说明如下|要求如下|口径如下|分述如下|汇总如下)\s*[。：:]\s*$)"
+)
+_CODE_LABEL_PAIR_PATTERNS = (
+    # e.g., 01（固定利率）, 01(固定利率), 01-固定利率, 01：固定利率, 01 固定利率
+    re.compile(r"(?<!\d)(\d{2,4})\s*[（(]([\u4e00-\u9fffA-Za-z]{2,16})[）)]"),
+    re.compile(r"(?<!\d)(\d{2,4})\s*[-—:：\s]\s*([\u4e00-\u9fff]{2,16})"),
+    # e.g., 固定利率（01）, 固定利率(01)
+    re.compile(r"([\u4e00-\u9fff]{2,16})\s*[（(](\d{2,4})[）)]"),
+)
+
+
+def _extract_code_label_pairs(text: str) -> dict[str, set[str]]:
+    """Extract explicit (code -> Chinese/text labels) pairs from a claim or evidence."""
+    pairs: dict[str, set[str]] = {}
+    raw = str(text or "")
+    for idx, pattern in enumerate(_CODE_LABEL_PAIR_PATTERNS):
+        for match in pattern.finditer(raw):
+            if idx == 2:
+                label, code = match.group(1).strip(), match.group(2).strip()
+            else:
+                code, label = match.group(1).strip(), match.group(2).strip()
+            if code and label and len(label) >= 2:
+                pairs.setdefault(code, set()).add(label)
+    return pairs
+
+
+def _is_framing_leadin(sentence: str) -> bool:
+    """True only for a heading/lead-in sentence introducing cited bullets with no code values."""
+    stripped = sentence.strip()
+    if not stripped or not _LEADIN_HEADER_RE.search(stripped):
+        return False
+    if re.search(r"[\[【]\d+[\]】]", stripped):
+        return False
+    if _answer_code_values(stripped) or extract_code_values(stripped, prohibited_only=True, require_context=True):
+        return False
+    return True
+
+
 def _identifier_claims(text):
     # A trailing citation can cover a semicolon list in its sentence. Keep
     # explicit local citations, and never borrow across sentence boundaries.
     local_text = re.sub(r"([。！？])([ \t]*(?:(?:\[\d+\]|【\d+】)[ \t]*)+)",
                         r"\2\1", str(text or ""))
-    for sentence in re.split(r"(?<=[。！？\n])", local_text):
-        sentence = re.sub(r"(?<=\d)[;；](?=\d)", ",", sentence)
-        clauses = re.split(r"(?<!\d)[;；]|[;；](?!\d)", sentence)
-        following_refs = set()
-        bound = []
+    raw_sentences = [
+        segment
+        for segment in re.split(r"(?<=[。！？\n])", local_text)
+        if segment and segment.strip()
+    ]
+    sentence_entries: list[tuple[str, list[tuple[str, set[str]]], set[str]]] = []
+    for sentence in raw_sentences:
+        clauses = split_outside_delimiters(sentence, split_periods=False, split_semicolons=True)
+        following_refs: set[str] = set()
+        bound: list[tuple[str, set[str]]] = []
+        sentence_refs: set[str] = set()
         for clause in reversed(clauses):
             explicit = set(re.findall(r"[\[【](\d+)[\]】]", clause))
+            sentence_refs.update(explicit)
             if explicit:
                 following_refs = explicit
             for claim in split_claims_all(clause):
                 own = set(re.findall(r"[\[【](\d+)[\]】]", claim))
                 bound.append((claim, own or following_refs))
-        yield from reversed(bound)
+        sentence_entries.append((sentence, list(reversed(bound)), sentence_refs))
+
+    # B2: Same-field multi-fragment code binding & RC-07 framing lead-in inheritance.
+    # An uncited sentence naming an explicit field identifier (e.g., `RESULT_CD 填 03。`)
+    # may pass candidate following_refs to `_identifier_gaps`, which strictly filters them
+    # to peer citations whose quoted evidence actually contains that SAME field identifier
+    # (forbidding cross-field borrowing).
+    for idx, (sentence, bound, sentence_refs) in enumerate(sentence_entries):
+        if not sentence_refs:
+            next_refs: set[str] = set()
+            for _, _, following in sentence_entries[idx + 1:]:
+                if following:
+                    next_refs = set(following)
+                    break
+            if next_refs and _is_framing_leadin(sentence):
+                for claim, refs in bound:
+                    yield (claim, refs or next_refs, set())
+                continue
+            # Same-paragraph SQL column identifier binding (never across paragraph newline `\n`,
+            # and never loosening regulatory field-code F/E/Gxxxxxx strict sentence citation rules).
+            sentence_sql_fields = extract_sql_identifiers(sentence)
+            if (
+                sentence_sql_fields
+                and not sentence.endswith("\n")
+                and idx + 1 < len(sentence_entries)
+                and sentence_entries[idx + 1][2]
+            ):
+                immediate_next_refs = set(sentence_entries[idx + 1][2])
+                for claim, refs in bound:
+                    yield (claim, refs, immediate_next_refs if not refs else set())
+                continue
+        for claim, refs in bound:
+            yield (claim, refs, set())
+
+
+def _code_supported_via_same_field_peer(
+    code: str,
+    claim: str,
+    local_refs: set[str],
+    all_answer_refs: set[str],
+    by_id: dict[str, str],
+) -> bool:
+    """RC-16: Allow a code value paired with its explicit Chinese label (e.g. 01（固定利率）)
+    when the locally cited evidence contains that exact label AND another same-field citation
+    already cited in the same answer defines that exact (code, label) mapping."""
+    if not local_refs or not all_answer_refs:
+        return False
+    claim_labels = _extract_code_label_pairs(claim).get(code)
+    if not claim_labels:
+        return False
+    local_evidence = "\n".join(by_id[ref] for ref in local_refs if ref in by_id)
+    local_fields = extract_field_codes(local_evidence) | extract_sql_identifiers(local_evidence)
+    matching_labels = {label for label in claim_labels if label in local_evidence}
+    if not matching_labels:
+        return False
+    for peer_ref in all_answer_refs - local_refs:
+        peer_text = by_id.get(peer_ref, "")
+        if not peer_text:
+            continue
+        peer_fields = extract_field_codes(peer_text) | extract_sql_identifiers(peer_text)
+        # Never bridge across citations belonging to different fields.
+        if local_fields and peer_fields and not (local_fields & peer_fields):
+            continue
+        peer_pairs = _extract_code_label_pairs(peer_text)
+        if peer_pairs.get(code, set()) & matching_labels:
+            return True
+    return False
 
 
 def _identifier_gaps(answer, supported_claims, citations):
     by_id = {str(item.get("knowledge_unit_id")): str(item.get("quoted_content") or "")
              for item in citations}
+    all_cited_refs = set(re.findall(r"[\[【](\d+)[\]】]", "\n".join([str(answer or ""), *(str(c) for c in supported_claims)])))
     gaps = set()
     for text in [answer, *supported_claims]:
-        for claim, refs in _identifier_claims(text):
-            evidence = "\n".join(by_id[ref] for ref in refs if ref in by_id)
+        for claim, refs, same_field_candidate_refs in _identifier_claims(text):
+            effective_refs = set(refs)
+            if not effective_refs and same_field_candidate_refs:
+                claim_fields = extract_field_codes(claim) | extract_sql_identifiers(claim)
+                if claim_fields:
+                    for cand_ref in same_field_candidate_refs:
+                        cand_ev = by_id.get(cand_ref, "")
+                        cand_fields = extract_field_codes(cand_ev) | extract_sql_identifiers(cand_ev)
+                        if claim_fields & cand_fields:
+                            effective_refs.add(cand_ref)
+            evidence = "\n".join(by_id[ref] for ref in effective_refs if ref in by_id)
             fields = extract_field_codes(claim)
             codes = _answer_code_values(claim)
             prohibited = extract_code_values(claim, prohibited_only=True, require_context=True)
             if not fields and not codes and not prohibited:
                 continue
             gaps.update(fields - extract_field_codes(evidence))
-            gaps.update(codes - extract_code_values(evidence, affirmative_only=True))
-            gaps.update(prohibited - extract_code_values(evidence, prohibited_only=True))
+            missing_codes = codes - extract_code_values(evidence, affirmative_only=True)
+            for code in missing_codes:
+                if not _code_supported_via_same_field_peer(code, claim, effective_refs, all_cited_refs, by_id):
+                    gaps.add(code)
+            ev_prohibited = extract_code_values(evidence, prohibited_only=True)
+            ev_affirmative = extract_code_values(evidence, affirmative_only=True)
+            has_empty_or_neg_rule = bool(re.search(r"应为空|留空|清空|不得|不能|禁止|不填|不可", evidence))
+            for code in prohibited - ev_prohibited:
+                if not (has_empty_or_neg_rule and code in ev_affirmative):
+                    gaps.add(code)
     return sorted(gaps)
 
 

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models import BackgroundJob
@@ -155,10 +156,29 @@ class CeleryTaskQueue:
         return db.get(BackgroundJob, job_id)
 
     def cancel(self, db: Session, job: BackgroundJob) -> BackgroundJob:
-        if job.status not in {"queued", "running"}: raise ValueError("Only queued or running jobs can be cancelled")
-        if job.status == "queued" and job.celery_task_id:
-            self.celery_app.control.revoke(job.celery_task_id, terminate=False)
-        job.status="cancelled";job.finished_at=datetime.now(UTC);db.commit();db.refresh(job);return job
+        previous_status = job.status
+        task_id = job.celery_task_id
+        cancelled = db.execute(
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.id == job.id,
+                BackgroundJob.status.in_(("queued", "running")),
+            )
+            .values(
+                status="cancelled",
+                finished_at=datetime.now(UTC),
+                lease_owner=None,
+                lease_expires_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        db.commit()
+        db.refresh(job)
+        if cancelled != 1:
+            raise ValueError(f"任务已处于终态（{job.status}），无法取消")
+        if previous_status == "queued" and task_id:
+            self.celery_app.control.revoke(task_id, terminate=False)
+        return job
     # N11: a job committed but not yet published is only retried after this grace period, so a
     # publish that is merely slow does not race the compensating dispatcher.
     dispatch_grace_seconds = 60

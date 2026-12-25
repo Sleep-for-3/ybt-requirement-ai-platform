@@ -31,6 +31,7 @@ from app.models import (
     RequirementRenderArtifact,
     TargetTable,
 )
+from app.services.requirement_attestation_state import resolve_requirement_attestation_state
 
 FOLLOWUP_VERSION = "requirement-rejection-followup-v1"
 
@@ -90,18 +91,21 @@ def build_rejection_followup(
 
     statement = (
         select(RequirementArtifactAttestation)
-        .where(
-            RequirementArtifactAttestation.project_id == project_id,
-            RequirementArtifactAttestation.conclusion == "rejected",
-        )
+        .where(RequirementArtifactAttestation.project_id == project_id)
         .order_by(RequirementArtifactAttestation.id.desc())
     )
     if requirement_ids is not None:
         statement = statement.where(RequirementArtifactAttestation.requirement_id.in_(requirement_ids))
 
-    latest_rejection: dict[int, Any] = {}
+    attestations_by_requirement: dict[int, list[Any]] = {}
     for row in db.scalars(statement):
-        latest_rejection.setdefault(int(row.requirement_id), row)
+        attestations_by_requirement.setdefault(int(row.requirement_id), []).append(row)
+
+    candidate_req_ids = [
+        req_id
+        for req_id, rows in attestations_by_requirement.items()
+        if any(_text(entry.conclusion) == "rejected" for entry in rows)
+    ]
 
     summary = {
         "rejected": 0,
@@ -109,7 +113,7 @@ def build_rejection_followup(
         STATE_REEXPORTED_SAME_CONTENT: 0,
         STATE_REEXPORTED_CHANGED: 0,
     }
-    if not latest_rejection:
+    if not candidate_req_ids:
         return {
             "followup_version": FOLLOWUP_VERSION,
             "project_id": project_id,
@@ -121,7 +125,7 @@ def build_rejection_followup(
     requirement_rows = {
         int(row.id): row
         for row in db.scalars(
-            select(Requirement).where(Requirement.id.in_(list(latest_rejection.keys())))
+            select(Requirement).where(Requirement.id.in_(candidate_req_ids))
         )
     }
     artifacts_by_requirement: dict[int, list[Any]] = {}
@@ -129,7 +133,7 @@ def build_rejection_followup(
         select(RequirementRenderArtifact)
         .where(
             RequirementRenderArtifact.project_id == project_id,
-            RequirementRenderArtifact.requirement_id.in_(list(latest_rejection.keys())),
+            RequirementRenderArtifact.requirement_id.in_(candidate_req_ids),
         )
         .order_by(RequirementRenderArtifact.id)
     ):
@@ -146,22 +150,31 @@ def build_rejection_followup(
             table_codes[int(table.id)] = table.table_code
 
     items: list[dict[str, Any]] = []
-    for requirement_id, rejection in sorted(latest_rejection.items()):
+    for requirement_id in sorted(candidate_req_ids):
         artifacts = artifacts_by_requirement.get(requirement_id) or []
-        rejected_artifact = next((entry for entry in artifacts if int(entry.id) == int(rejection.artifact_id)), None)
-        if rejected_artifact is None:
-            # 产物行被清理过（理论上不会发生，但它不该让整个清单炸掉）。
+        att_state = resolve_requirement_attestation_state(
+            project_id=project_id,
+            requirement_id=requirement_id,
+            artifacts=artifacts,
+            attestations=attestations_by_requirement.get(requirement_id) or [],
+        )
+        rejection = att_state.display_rejection
+        rejected_artifact = att_state.display_rejection_artifact
+        if rejection is None or rejected_artifact is None:
             continue
         reference_hash = _text(rejected_artifact.content_hash)
         later = [entry for entry in artifacts if int(entry.id) > int(rejection.artifact_id)]
-        content_changed = any(entry.content_hash != reference_hash for entry in later)
-        latest_artifact = artifacts[-1] if artifacts else None
+        latest_artifact = att_state.latest_artifact
+        latest_hash = _text(latest_artifact.content_hash) if latest_artifact is not None else ""
         if latest_artifact is not None and int(latest_artifact.id) == int(rejection.artifact_id):
             state = STATE_STILL_REJECTED
-        elif content_changed:
-            state = STATE_REEXPORTED_CHANGED
-        else:
+            content_changed = False
+        elif latest_hash and latest_hash == reference_hash:
             state = STATE_REEXPORTED_SAME_CONTENT
+            content_changed = False
+        else:
+            state = STATE_REEXPORTED_CHANGED
+            content_changed = True
         requirement = requirement_rows.get(requirement_id)
         item = {
             "requirement_id": requirement_id,

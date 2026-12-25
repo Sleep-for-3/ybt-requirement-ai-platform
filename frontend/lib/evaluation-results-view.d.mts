@@ -11,6 +11,7 @@ export type EvaluationView = {
   coverageText: string;
   coverageDenominator: number | null;
   generatedCount: number | null;
+  top1HitRateText: string;
   answerCorrectnessText: string;
   keywordCoverageText: string;
   evidenceKeywordCoverageText: string;

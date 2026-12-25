@@ -40,8 +40,34 @@ groups:
           summary: "模型调用降级/失败率超过 5%"
           description: "近 5 分钟 LLM 异常比例为 {{ $value | humanizePercentage }}，问答已进入降级保护且不计入已验证通过分母。"
 
+      - alert: YbtHighAskP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(ybt_http_request_duration_seconds_bucket{route=~".*knowledge/ask.*"}[5m]))
+          ) > 15.0
+        for: 5m
+        labels:
+          severity: warning
+          service: ybt-rag
+        annotations:
+          summary: "有据问答接口 P95 延迟超过 15 秒"
+          description: "当前问答 P95 为 {{ $value }}s，请检查模型网关响应速度与上下文规模。"
+
+      - alert: YbtHighAskDegradationRate
+        expr: |
+          sum(rate(ybt_rag_answers_total{status="degraded"}[5m]))
+          / clamp_min(sum(rate(ybt_rag_answers_total[5m])), 1e-6) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: ybt-rag
+        annotations:
+          summary: "有据问答降级率超过 5%"
+          description: "近 5 分钟问答降级比例为 {{ $value | humanizePercentage }}，请检查 LLM 网关与检索链路。"
+
       - alert: YbtBackgroundJobQueueBacklog
-        expr: ybt_background_jobs_queue_depth > 50
+        expr: max(ybt_background_jobs_queue_depth) > 50
         for: 10m
         labels:
           severity: warning

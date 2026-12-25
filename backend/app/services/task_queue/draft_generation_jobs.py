@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date
 from typing import Any, Awaitable, Callable
 
@@ -26,6 +27,7 @@ from app.services.mapping.generator_context import (
 from app.services.mapping.mart_to_ybt_generator import generate_mart_to_ybt_draft
 from app.services.mapping.scenario_draft_generator import generate_business_draft, generate_technical_draft
 from app.services.mapping.source_to_mart_generator import generate_source_to_mart_draft
+from app.services.task_queue.attempt import AttemptLeaseLost, bind_attempt, current_attempt
 from app.services.task_queue.presentation import job_submission_response
 from app.services.task_queue.submission import submit_project_job
 
@@ -103,6 +105,14 @@ def _run_single_draft_job(
     payload = dict(job.payload_summary_json or {})
     mapping_id = int(payload["mapping_id"])
     as_of = _parse_as_of(payload.get("as_of"))
+    summary = {
+        "mapping_type": mapping_type,
+        "mapping_id": mapping_id,
+        "status": "completed",
+    }
+    previous_attempt = current_attempt(db)
+    if previous_attempt is not None:
+        bind_attempt(db, replace(previous_attempt, atomic_terminal_summary=summary))
     try:
         actor = _resolve_job_actor(db, job)
         if not isinstance(job.project_id, int) or job.project_id <= 0:
@@ -120,13 +130,14 @@ def _run_single_draft_job(
                 as_of=as_of,
             )
         )
+    except AttemptLeaseLost:
+        raise
     except Exception as exc:  # noqa: BLE001 - durable job must record safe Chinese failure message
         raise RuntimeError(_format_draft_failure(exc)) from exc
-    return {
-        "mapping_type": mapping_type,
-        "mapping_id": mapping_id,
-        "status": "completed",
-    }
+    finally:
+        if previous_attempt is not None:
+            bind_attempt(db, previous_attempt)
+    return summary
 
 
 def source_to_mart_draft_job_handler(db: Session, job: BackgroundJob) -> dict[str, Any]:

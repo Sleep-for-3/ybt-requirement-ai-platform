@@ -17,7 +17,8 @@ test("待采纳候选数来自服务端，页面自己不算", async () => {
   assert.match(service, /RequirementGenerationItem\.status == "completed"/);
   assert.match(service, /RequirementGenerationItem\.decision\.is_\(None\)/);
   assert.match(service, /RequirementGenerationItem\.decision == "pending"/);
-  assert.match(service, /"pending_candidate_count": pending_candidates\.get\(row\.id, 0\)/);
+  assert.match(service, /pending_count\s*=\s*pending_candidates\.get\(row\.id,\s*0\)/);
+  assert.match(service, /"pending_candidate_count":\s*(?:pending_count|pending_candidates\.get\(row\.id,\s*0\))/);
 });
 
 test("看板有「待采纳」列，并能直接跳到工作台那条需求", async () => {

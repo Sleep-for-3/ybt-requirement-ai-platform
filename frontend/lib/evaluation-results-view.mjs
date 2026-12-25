@@ -78,6 +78,7 @@ export function buildEvaluationView(run, results) {
 
   return {
     caseCount: typeof metrics.case_count === "number" ? metrics.case_count : (results?.length ?? 0),
+    top1HitRateText: formatRatio(metrics.top1_hit_rate),
     coverageText,
     coverageDenominator,
     generatedCount,

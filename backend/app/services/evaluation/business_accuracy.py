@@ -380,10 +380,19 @@ def evaluate(
         citation_total = sum(int(item["required_citation_count"]) for item in answer_attempted_items)
         answer_items = [item for item in observed if item["answer_scored"]]
         answer_hits = sum(1 for item in answer_items if item["answer_correct"])
+        needs_confirmation_hits = sum(
+            1 for item in answer_attempted_items if item["status"] == "needs_confirmation"
+        )
         status_counts = Counter(item["status"] for item in subset)
         return {
             "case_count": len(subset),
             "observed_case_count": len(observed),
+            "answer_attempted_count": len(answer_attempted_items),
+            "answer_scored_count": len(answer_items),
+            "retrieval_only_count": status_counts.get("retrieval_only", 0),
+            "unscored_grounded_count": sum(
+                1 for item in observed if item["status"] == "grounded" and not item["answer_scored"]
+            ),
             "status_counts": dict(sorted(status_counts.items())),
             "metrics": {
                 "top5_recall": _ratio(recall_hits, recall_total, "top5_recall"),
@@ -391,10 +400,58 @@ def evaluate(
                 "citation_support_rate": _ratio(citation_hits, citation_total, "citation_support_rate"),
                 "answer_correctness": _ratio(answer_hits, len(answer_items), "answer_correctness"),
             },
+            "needs_confirmation_rate": _ratio(
+                needs_confirmation_hits, len(answer_attempted_items), "needs_confirmation_rate"
+            ),
+            "answer_execution_coverage": _ratio(
+                len(answer_attempted_items), len(subset), "answer_execution_coverage"
+            ),
             "answer_scoring_coverage": _ratio(
                 len(answer_items), len(answer_attempted_items), "answer_scoring_coverage"
             ),
         }
+
+    # G02: 校验同一批次的模型、提示词、数据集与索引版本一致性，防止续跑串批。
+    # 多项目评测集中，index_version 属于项目级属性，应按 project_key 分别校验一致性，
+    # 既允许多项目各自持有独立索引版本，又严防同一项目在批次中途漂移。
+    global_provenance_keys = ("dataset_sha256", "model_name", "prompt_version")
+    observed_provenance: dict[str, set[str]] = {
+        **{key: set() for key in global_provenance_keys},
+        "index_version": set(),
+    }
+    index_versions_by_project: dict[str, set[str]] = {}
+    for case in cases:
+        raw = observations.get(case.case_id)
+        if not isinstance(raw, Mapping):
+            continue
+        prov = raw.get("run_provenance")
+        if isinstance(prov, Mapping):
+            for key in global_provenance_keys:
+                val = prov.get(key)
+                if val is not None and str(val).strip():
+                    observed_provenance[key].add(str(val).strip())
+            idx_val = prov.get("index_version")
+            if idx_val is not None and str(idx_val).strip():
+                idx_str = str(idx_val).strip()
+                observed_provenance["index_version"].add(idx_str)
+                index_versions_by_project.setdefault(case.project_key, set()).add(idx_str)
+    batch_provenance_conflicts: list[str] = []
+    for key in global_provenance_keys:
+        values = observed_provenance[key]
+        if len(values) > 1:
+            batch_provenance_conflicts.append(f"{key} 不一致: {sorted(values)}")
+    for project_key, idx_values in sorted(index_versions_by_project.items()):
+        if len(idx_values) > 1:
+            batch_provenance_conflicts.append(
+                f"index_version[{project_key}] 不一致: {sorted(idx_values)}"
+            )
+    if (
+        meta.get("dataset_sha256")
+        and observed_provenance["dataset_sha256"]
+        and observed_provenance["dataset_sha256"] != {str(meta["dataset_sha256"])}
+    ):
+        batch_provenance_conflicts.append("dataset_sha256 与当前数据集不匹配")
+    batch_provenance_consistent = len(batch_provenance_conflicts) == 0
 
     summary = summarize(details)
     by_category = {
@@ -411,14 +468,61 @@ def evaluate(
         }
         for name, threshold in thresholds.items()
     }
-    complete_run = summary["observed_case_count"] == len(cases)
+    complete_run = len(cases) > 0 and summary["observed_case_count"] == len(cases)
+    all_cases_answered = (
+        len(cases) > 0
+        and summary["answer_execution_coverage"]["ratio"] == 1.0
+        and summary["retrieval_only_count"] == 0
+    )
     scored_answers = summary["answer_scoring_coverage"]["ratio"] == 1.0
+    retrieval_thresholds_passed = all(
+        threshold_results[name]["passed"]
+        for name in ("top5_recall", "top1_hit_rate")
+        if name in threshold_results
+    )
+    qa_thresholds_passed = all(
+        threshold_results[name]["passed"]
+        for name in ("citation_support_rate", "answer_correctness")
+        if name in threshold_results
+    )
     acceptance_gates = {
         "business_verified_labels": meta.get("label_status") == "business_verified",
         "all_cases_executed": complete_run,
+        "all_cases_answered": all_cases_answered,
         "all_answers_scored": scored_answers,
+        "batch_provenance_consistent": batch_provenance_consistent,
         "all_metric_thresholds_passed": all(
             item["passed"] for item in threshold_results.values()
+        ),
+    }
+    retrieval_evaluation = {
+        "observed_case_count": summary["observed_case_count"],
+        "case_count": len(cases),
+        "all_cases_executed": complete_run,
+        "metrics": {
+            "top5_recall": summary["metrics"]["top5_recall"],
+            "top1_hit_rate": summary["metrics"]["top1_hit_rate"],
+        },
+        "thresholds_passed": bool(complete_run and retrieval_thresholds_passed),
+    }
+    qa_evaluation = {
+        "case_count": len(cases),
+        "answer_attempted_count": summary["answer_attempted_count"],
+        "answer_scored_count": summary["answer_scored_count"],
+        "retrieval_only_count": summary["retrieval_only_count"],
+        "unscored_grounded_count": summary["unscored_grounded_count"],
+        "answer_execution_coverage": summary["answer_execution_coverage"],
+        "answer_scoring_coverage": summary["answer_scoring_coverage"],
+        "needs_confirmation_rate": summary["needs_confirmation_rate"],
+        "metrics": {
+            "citation_support_rate": summary["metrics"]["citation_support_rate"],
+            "answer_correctness": summary["metrics"]["answer_correctness"],
+        },
+        "thresholds_passed": bool(
+            all_cases_answered
+            and scored_answers
+            and batch_provenance_consistent
+            and qa_thresholds_passed
         ),
     }
     return {
@@ -435,7 +539,16 @@ def evaluate(
         "status_counts": summary["status_counts"],
         "metrics": summary["metrics"],
         "category_metrics": by_category,
+        "needs_confirmation_rate": summary["needs_confirmation_rate"],
+        "answer_execution_coverage": summary["answer_execution_coverage"],
         "answer_scoring_coverage": summary["answer_scoring_coverage"],
+        "retrieval_evaluation": retrieval_evaluation,
+        "qa_evaluation": qa_evaluation,
+        "batch_provenance": {
+            "consistent": batch_provenance_consistent,
+            "conflicts": batch_provenance_conflicts,
+            "observed": {k: sorted(v) for k, v in observed_provenance.items()},
+        },
         "thresholds": thresholds,
         "threshold_results": threshold_results,
         "acceptance_gates": acceptance_gates,

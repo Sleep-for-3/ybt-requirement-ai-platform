@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from typing import Any
 
 from sqlalchemy import select
@@ -29,6 +31,7 @@ from .citation_trust import (
     normalize_conflicts,
     version_violations,
 )
+from .numeric_validator import validate_financial_numerics
 
 #: Answer-level verification verdicts. ``partially_supported`` is deliberately **not** a new
 #: ``answer_status``: the answer status contract stays ``grounded`` / ``needs_confirmation`` /
@@ -195,7 +198,40 @@ def _base_support_result(check: str, enabled: bool) -> dict:
         "resolved_conflicts": [],
         "trust_blockers": [],
         "pinned_versions": {},
+        "numeric_validation": None,
+        "timed_out": False,
+        "retry_count": 0,
     }
+
+
+def _judge_answer_context(answer_text: str, batch: list[str], *, max_chars: int = 6000) -> str:
+    """Provide full answer context to the judge without blind 600-char tail truncation.
+
+    Answers <= 6000 chars are passed verbatim. Longer answers preserve the head,
+    every substring matching a claim in the current batch, and the tail so tail
+    assertions (past char 600) are never silently cut off.
+    """
+    if len(answer_text) <= max_chars:
+        return answer_text
+    head_len = 1500
+    tail_len = 1500
+    segments: list[str] = [answer_text[:head_len]]
+    used = head_len + tail_len
+    for claim in batch:
+        snippet = claim.strip()
+        if not snippet:
+            continue
+        pos = answer_text.find(snippet)
+        if pos == -1 or pos < head_len or pos >= len(answer_text) - tail_len:
+            continue
+        start = max(head_len, pos - 120)
+        end = min(len(answer_text) - tail_len, pos + len(snippet) + 120)
+        window = answer_text[start:end]
+        if used + len(window) + 6 <= max_chars:
+            segments.append(window)
+            used += len(window) + 6
+    segments.append(answer_text[-tail_len:])
+    return "\n...\n".join(segments)
 
 
 def _ratio(part: int, whole: int) -> float:
@@ -360,12 +396,14 @@ async def check_citation_support(
     citations: list[dict],
     *,
     answer: str,
+    query: str | None = None,
     claims: list[str] | None = None,
     referenced_unit_ids: list[int] | None = None,
     conflict_unit_ids: list[int] | None = None,
     project_id: int | None = None,
     confidentiality_levels: list[str] | None = None,
     pinned_versions: dict[str, Any] | None = None,
+    deadline_seconds: float | None = 35.0,
 ) -> dict:
     """Judge whether each citation's evidence entails the conclusion it is attached to.
 
@@ -420,8 +458,40 @@ async def check_citation_support(
     raw_conflicts: list[dict] = []
     batch_payloads: list[dict] = []
     batch_count = 0
+    retry_count = 0
     error_type: str | None = None
     facts: dict = {}
+    judge_started = time.perf_counter()
+    budget_sec = float(deadline_seconds) if deadline_seconds is not None and deadline_seconds > 0 else None
+
+    async def _call_judge_bounded(req_json: str):
+        if budget_sec is None:
+            return await run_judge_with_conflicts(
+                db,
+                CITATION_SUPPORT_PROMPT_KEY,
+                CITATION_SUPPORT_SYSTEM_PROMPT,
+                req_json,
+                confidentiality_levels=confidentiality_levels,
+                project_id=project_id,
+            )
+        remaining = budget_sec - (time.perf_counter() - judge_started)
+        if remaining <= 0.05:
+            return [], [], {}, "deadline_exceeded"
+        try:
+            return await asyncio.wait_for(
+                run_judge_with_conflicts(
+                    db,
+                    CITATION_SUPPORT_PROMPT_KEY,
+                    CITATION_SUPPORT_SYSTEM_PROMPT,
+                    req_json,
+                    confidentiality_levels=confidentiality_levels,
+                    project_id=project_id,
+                ),
+                timeout=remaining,
+            )
+        except asyncio.TimeoutError:
+            return [], [], {}, "deadline_exceeded"
+
     for index, batch in enumerate(batches):
         payloads = claim_payloads(batch)
         claim_offset = index * MAX_CLAIMS_PER_CALL
@@ -430,43 +500,47 @@ async def check_citation_support(
         # Each batch needs evidence, while claim ids stay unique across the whole answer.
         # Citation-level verdicts are collected once to avoid counting repeated evidence.
         request = {
-            "answer": answer_text,
+            "answer": _judge_answer_context(answer_text, batch),
             "claims": payloads,
             "citations": evidence,
         }
+        if query and str(query).strip():
+            request["query"] = str(query).strip()
         if pinned_versions:
             # 需求快照固定的版本随输入一起给出，让裁判知道“哪个版本才是本次交付依据”。
             request["pinned_versions"] = dict(pinned_versions)
+        req_json = json.dumps(request, ensure_ascii=False)
         batch_count += 1
-        verdicts, conflicts, batch_facts, error_type = await run_judge_with_conflicts(
-            db,
-            CITATION_SUPPORT_PROMPT_KEY,
-            CITATION_SUPPORT_SYSTEM_PROMPT,
-            json.dumps(request, ensure_ascii=False),
-            confidentiality_levels=confidentiality_levels,
-            project_id=project_id,
-        )
+        verdicts, conflicts, batch_facts, error_type = await _call_judge_bounded(req_json)
+        if error_type in {"invalid_model_response", "network_error", "timeout"}:
+            remaining = None if budget_sec is None else (budget_sec - (time.perf_counter() - judge_started))
+            if remaining is None or remaining > 1.0:
+                retry_count += 1
+                verdicts, conflicts, batch_facts, error_type = await _call_judge_bounded(req_json)
         facts = batch_facts or facts
-        if index == 0:
-            all_verdicts.extend(verdicts)
-        else:
-            for verdict in verdicts:
-                if verdict.get("dimension") == "citation":
-                    continue
-                if verdict.get("dimension") == "pair":
-                    claim_verdict = dict(verdict)
-                    claim_verdict.pop("citation_id", None)
-                    claim_verdict["dimension"] = "claim"
-                    all_verdicts.append(claim_verdict)
-                else:
-                    all_verdicts.append(verdict)
-        raw_conflicts.extend(conflicts)
+        if not error_type:
+            if index == 0:
+                all_verdicts.extend(verdicts)
+            else:
+                for verdict in verdicts:
+                    if verdict.get("dimension") == "citation":
+                        continue
+                    if verdict.get("dimension") == "pair":
+                        claim_verdict = dict(verdict)
+                        claim_verdict.pop("citation_id", None)
+                        claim_verdict["dimension"] = "claim"
+                        all_verdicts.append(claim_verdict)
+                    else:
+                        all_verdicts.append(verdict)
+            raw_conflicts.extend(conflicts)
         batch_payloads.extend(payloads)
         if error_type:
             break
 
     result.update(facts)
     result["batch_count"] = batch_count
+    result["retry_count"] = retry_count
+    result["timed_out"] = error_type in {"deadline_exceeded", "timeout"}
     result["verdicts"], citation_alignment = _merge_citation_verdicts(usable, all_verdicts)
     aligned_claims, duplicate_claim_ids, dropped_claim_ids = _align_claim_verdicts(
         batch_payloads, all_verdicts
@@ -591,6 +665,71 @@ async def check_citation_support(
             ]
             result["claims"] = aligned_claims
 
+    # 3) 确定性金融数值/口径校验：优先级高于 LLM 裁判的正面判定，且检查完整 answer 与全部 claims
+    #    （永不因 600 字截断漏掉尾部错误；异常时 fail-closed 阻断放行）。
+    try:
+        numeric_report = validate_financial_numerics(
+            query=query,
+            answer=answer_text,
+            claims=claim_list,
+            citations=usable,
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        numeric_report = {
+            "version": "ybt-numeric-validator-v1",
+            "checked": True,
+            "passed": False,
+            "status": "error",
+            "reason_codes": ["numeric_validator_internal_error"],
+            "failures": [{
+                "rule": "internal_guard",
+                "reason_code": "numeric_validator_internal_error",
+                "detail": f"确定性数值校验器异常（fail-closed）: {type(exc).__name__}",
+            }],
+            "rules_triggered": [],
+        }
+    result["numeric_validation"] = numeric_report
+    numeric_failed = not bool(numeric_report.get("passed"))
+    if numeric_failed:
+        for code in numeric_report.get("reason_codes") or ["numeric_validation_failed"]:
+            blocker = f"numeric_validation:{code}"
+            if blocker not in result["trust_blockers"]:
+                result["trust_blockers"].append(blocker)
+        failures = numeric_report.get("failures") or []
+        first_detail = str(failures[0].get("detail") or "金融数值校验不通过") if failures else "金融数值校验不通过"
+        failed_claim_snippets = [str(f.get("claim") or "").strip() for f in failures if str(f.get("claim") or "").strip()]
+        matched_any = False
+        patched_claims: list[dict] = []
+        for item in aligned_claims:
+            claim_text = str(item.get("claim") or "")
+            hit = any(snippet in claim_text or claim_text in snippet for snippet in failed_claim_snippets)
+            if hit:
+                matched_any = True
+                patched_claims.append({
+                    **item,
+                    "verdict": UNSUPPORTED,
+                    "reason": f"numeric_validation: {first_detail}",
+                    "judged": True,
+                    "deterministic": True,
+                })
+            else:
+                patched_claims.append(item)
+        if not matched_any and patched_claims:
+            # If the numeric violation occurred in answer text outside a single aligned claim,
+            # fail closed on all claims so no numerically-invalid answer stays verified.
+            patched_claims = [
+                {
+                    **item,
+                    "verdict": UNSUPPORTED,
+                    "reason": f"numeric_validation: {first_detail}",
+                    "judged": True,
+                    "deterministic": True,
+                }
+                for item in patched_claims
+            ]
+        aligned_claims = patched_claims
+        result["claims"] = aligned_claims
+
     tallied = tally_verdicts(result["verdicts"])
     result["supported_count"] = tallied["supported_count"]
     result["unsupported_count"] = tallied["unsupported_count"]
@@ -709,9 +848,24 @@ async def check_citation_support(
     if error_type:
         result["degraded"] = True
         result["degraded_reason"] = error_type
+        if numeric_failed:
+            result["verification"] = UNSUPPORTED_VERIFICATION
+            result["supported_claims"] = []
         return result
+    if numeric_failed:
+        # 确定性数值/口径校验未通过：硬阻断 verified / partially_supported，强制 unsupported。
+        result["verification"] = UNSUPPORTED_VERIFICATION
+        if not result["unsupported_claims"]:
+            result["unsupported_claims"] = list(claim_list)
+        if result["claims_unsupported"] <= 0:
+            result["claims_unsupported"] = len(result["unsupported_claims"])
+        result["supported_claims"] = [
+            c for c in result["supported_claims"]
+            if c not in result["unsupported_claims"]
+        ]
+        result["claims_supported"] = len(result["supported_claims"])
     if result["trust_blockers"] and result["verification"] == VERIFIED:
-        # 版本不一致或存在冲突证据时，绝不给出 verified —— 保守降级为部分支持。
+        # 版本不一致、数值校验失败或存在冲突证据时，绝不给出 verified —— 保守降级为部分支持。
         result["verification"] = PARTIALLY_SUPPORTED
     if (
         result["version_violations"]

@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,14 @@ from app.schemas import (
     ScenarioTechnicalLineageRead,
     ScenarioTechnicalLineageUpdate,
 )
+from app.schemas.mapping_adoption import ScenarioDraftAdoption
 from app.services.mapping.scenario_draft_generator import generate_business_draft, generate_technical_draft
+from app.services.mapping.scenario_versioning import (
+    normalize_utc_timestamp,
+    scenario_ai_draft_hash,
+    scenario_conflict_snapshot,
+    scenario_record_version,
+)
 from app.services.task_queue.draft_generation_jobs import (
     JOB_TYPE_SCENARIO_BUSINESS,
     JOB_TYPE_SCENARIO_TECHNICAL,
@@ -88,8 +95,10 @@ def get_business_mapping(mapping_id: int, db: Session = Depends(get_db)) -> Scen
 @router.put("/scenario-business-mappings/{mapping_id}", response_model=ScenarioBusinessMappingRead)
 def update_business_mapping(mapping_id: int, payload: ScenarioBusinessMappingUpdate, db: Session = Depends(get_db)) -> ScenarioBusinessMapping:
     mapping = _business_or_404(db, mapping_id)
+    _lock_scenario_row(db, mapping)
     ensure_scenario_mapping_editable(db, "scenario_business", mapping.id)
     updates = payload.model_dump(exclude_unset=True)
+    _guard_scenario_update(mapping, updates)
     _apply(mapping, updates)
     db.commit()
     db.refresh(mapping)
@@ -106,11 +115,17 @@ def delete_business_mapping(mapping_id: int, db: Session = Depends(get_db)) -> d
 
 
 @router.post("/scenario-business-mappings/{mapping_id}/adopt-ai-draft", response_model=ScenarioBusinessMappingRead)
-def adopt_business_draft(mapping_id: int, db: Session = Depends(get_db)) -> ScenarioBusinessMapping:
+def adopt_business_draft(
+    mapping_id: int,
+    payload: ScenarioDraftAdoption | None = None,
+    db: Session = Depends(get_db),
+) -> ScenarioBusinessMapping:
     mapping = _business_or_404(db, mapping_id)
+    _lock_scenario_row(db, mapping)
     ensure_scenario_mapping_editable(db, "scenario_business", mapping.id)
     if not _has_text(mapping.ai_generated_content):
         raise HTTPException(status_code=400, detail="AI 草稿内容为空")
+    _guard_scenario_draft_adoption(mapping, payload, status_field="business_confirm_status")
     mapping.final_content = mapping.ai_generated_content
     mapping.business_confirm_status = "draft"
     db.commit()
@@ -235,9 +250,11 @@ def get_technical_lineage(lineage_id: int, db: Session = Depends(get_db)) -> Sce
 @router.put("/scenario-technical-lineages/{lineage_id}", response_model=ScenarioTechnicalLineageRead)
 def update_technical_lineage(lineage_id: int, payload: ScenarioTechnicalLineageUpdate, db: Session = Depends(get_db)) -> ScenarioTechnicalLineage:
     lineage = _lineage_or_404(db, lineage_id)
+    _lock_scenario_row(db, lineage)
     ensure_scenario_mapping_editable(db, "scenario_technical", lineage.id)
     _validate_logic_type(payload.processing_logic_type)
     updates = payload.model_dump(exclude_unset=True)
+    _guard_scenario_update(lineage, updates)
     _apply(lineage, updates)
     db.commit()
     db.refresh(lineage)
@@ -254,11 +271,17 @@ def delete_technical_lineage(lineage_id: int, db: Session = Depends(get_db)) -> 
 
 
 @router.post("/scenario-technical-lineages/{lineage_id}/adopt-ai-draft", response_model=ScenarioTechnicalLineageRead)
-def adopt_technical_draft(lineage_id: int, db: Session = Depends(get_db)) -> ScenarioTechnicalLineage:
+def adopt_technical_draft(
+    lineage_id: int,
+    payload: ScenarioDraftAdoption | None = None,
+    db: Session = Depends(get_db),
+) -> ScenarioTechnicalLineage:
     lineage = _lineage_or_404(db, lineage_id)
+    _lock_scenario_row(db, lineage)
     ensure_scenario_mapping_editable(db, "scenario_technical", lineage.id)
     if not _has_text(lineage.ai_generated_content):
         raise HTTPException(status_code=400, detail="AI 草稿内容为空")
+    _guard_scenario_draft_adoption(lineage, payload, status_field="tech_confirm_status")
     lineage.final_content = lineage.ai_generated_content
     lineage.tech_confirm_status = "draft"
     db.commit()
@@ -399,6 +422,146 @@ def _reject_legacy_confirmation(db: Session, project_id: int) -> None:
     project = db.get(Project, project_id)
     if get_settings().auth_mode == "required" or bool(project and project.governance_workflow_enabled):
         raise HTTPException(status_code=409, detail="确认必须通过当前审核任务完成")
+
+
+def _lock_scenario_row(db: Session, row: ScenarioBusinessMapping | ScenarioTechnicalLineage) -> None:
+    model = type(row)
+    db.execute(
+        update(model)
+        .where(model.id == row.id, model.project_id == row.project_id)
+        .values(updated_at=model.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    db.refresh(row)
+
+
+def _conflict_detail(
+    row: ScenarioBusinessMapping | ScenarioTechnicalLineage,
+    *,
+    error_code: str,
+    message: str,
+    expected_record_version: str | None = None,
+    expected_draft_hash: str | None = None,
+) -> dict[str, object]:
+    current = scenario_conflict_snapshot(row)
+    return {
+        "error_code": error_code,
+        "msg": message,
+        "message": message,
+        "expected_record_version": expected_record_version,
+        "current_record_version": current["record_version"],
+        "expected_draft_hash": expected_draft_hash,
+        "current_draft_hash": current["ai_draft_hash"],
+        "current_ai_generated_content": row.ai_generated_content,
+        "current_final_content": row.final_content,
+        "current_confirm_status": getattr(
+            row,
+            "business_confirm_status",
+            getattr(row, "tech_confirm_status", None),
+        ),
+        "current": current,
+    }
+
+
+def _guard_scenario_update(
+    row: ScenarioBusinessMapping | ScenarioTechnicalLineage,
+    updates: dict,
+) -> None:
+    expected_record_version = updates.pop("expected_record_version", None)
+    expected_updated_at = updates.pop("expected_updated_at", None)
+
+    # D01: ordinary save must never mutate or overwrite read-only AI candidate drafts.
+    if "ai_generated_content" in updates:
+        incoming_ai = updates.pop("ai_generated_content")
+        if incoming_ai != row.ai_generated_content:
+            raise HTTPException(
+                status_code=409,
+                detail=_conflict_detail(
+                    row,
+                    error_code="ai_draft_readonly",
+                    message="系统候选为只读内容，普通保存不能修改 AI 草稿。",
+                    expected_record_version=expected_record_version,
+                ),
+            )
+
+    current_version = scenario_record_version(row)
+    if expected_record_version is not None and expected_record_version != current_version:
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(
+                row,
+                error_code="mapping_version_conflict",
+                message="该记录已被其他窗口或任务更新，本地输入已保留，请先比对差异后再保存。",
+                expected_record_version=expected_record_version,
+            ),
+        )
+    if expected_updated_at is not None:
+        if normalize_utc_timestamp(expected_updated_at) != normalize_utc_timestamp(row.updated_at):
+            raise HTTPException(
+                status_code=409,
+                detail=_conflict_detail(
+                    row,
+                    error_code="mapping_version_conflict",
+                    message="该记录已被其他窗口或任务更新，本地输入已保留，请先比对差异后再保存。",
+                    expected_record_version=expected_record_version,
+                ),
+            )
+    if expected_record_version is None and expected_updated_at is None:
+        # Guard against stale callers that omit optimistic version preconditions and attempt
+        # to overwrite already-populated human fields.
+        for key, new_value in updates.items():
+            current_value = getattr(row, key, None)
+            if isinstance(current_value, str) and current_value.strip() and new_value != current_value:
+                raise HTTPException(
+                    status_code=409,
+                    detail=_conflict_detail(
+                        row,
+                        error_code="mapping_version_required",
+                        message="修改已有人工内容时必须提供当前记录版本，请刷新核对后再保存。",
+                    ),
+                )
+
+
+def _guard_scenario_draft_adoption(
+    row: ScenarioBusinessMapping | ScenarioTechnicalLineage,
+    payload: ScenarioDraftAdoption | None,
+    *,
+    status_field: str,
+) -> None:
+    current_draft_hash = scenario_ai_draft_hash(row.ai_generated_content)
+    current_version = scenario_record_version(row)
+    if payload is None or payload.expected_draft_hash != current_draft_hash:
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(
+                row,
+                error_code="mapping_draft_changed",
+                message="系统候选草稿已变化，请先比对最新候选与当前人工内容后再采用。",
+                expected_record_version=payload.expected_record_version if payload else None,
+                expected_draft_hash=payload.expected_draft_hash if payload else None,
+            ),
+        )
+    if payload.expected_record_version is not None and payload.expected_record_version != current_version:
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(
+                row,
+                error_code="mapping_version_conflict",
+                message="记录版本已更新（人工内容可能已变化），请核对最新差异后再决定是否采用。",
+                expected_record_version=payload.expected_record_version,
+                expected_draft_hash=payload.expected_draft_hash,
+            ),
+        )
+    if payload.expected_record_version is None and _has_text(row.final_content):
+        raise HTTPException(
+            status_code=409,
+            detail=_conflict_detail(
+                row,
+                error_code="mapping_version_required",
+                message="当前已存在人工最终内容，采用候选前必须核对当前记录版本。",
+                expected_draft_hash=payload.expected_draft_hash,
+            ),
+        )
 
 
 def _apply(model: object, values: dict) -> None:

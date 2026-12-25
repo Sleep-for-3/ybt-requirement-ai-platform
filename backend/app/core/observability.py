@@ -1,5 +1,7 @@
 import json
 import logging
+import os
+from pathlib import Path
 import threading
 import time
 import uuid
@@ -46,7 +48,40 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             if limited:
                 response = JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
             else:
-                response = await call_next(request)
+                try:
+                    response = await call_next(request)
+                except Exception as exc:  # noqa: BLE001
+                    route = request.scope.get("route")
+                    route_path = getattr(route, "path", request.url.path)
+                    logger.exception(
+                        json.dumps(
+                            build_log_event(
+                                "unhandled_exception",
+                                level="ERROR",
+                                request_id=request_id,
+                                user_id=getattr(request.state, "user_id", None),
+                                institution_id=getattr(request.state, "institution_id", None),
+                                project_id=request.path_params.get("project_id"),
+                                route=route_path,
+                                method=request.method,
+                                status_code=500,
+                                error_type=type(exc).__name__,
+                            ),
+                            ensure_ascii=False,
+                        )
+                    )
+                    response = JSONResponse(
+                        status_code=500,
+                        content={
+                            "detail": "服务器处理失败",
+                            "error_code": "internal_error",
+                            "user_message": "服务器处理失败",
+                            "technical_message": None,
+                            "trace_id": request_id,
+                            "retryable": False,
+                            "suggested_actions": ["携带追踪编号联系平台管理员"],
+                        },
+                    )
             elapsed_ms = (time.perf_counter() - started) * 1000
             route = request.scope.get("route")
             route_path = getattr(route, "path", request.url.path)
@@ -59,6 +94,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 for upper in _HTTP_LATENCY_BUCKETS_SEC:
                     if elapsed_sec <= upper:
                         _http_hist_buckets[(request.method, route_path, upper)] += 1
+                _flush_multiproc_snapshot_locked()
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["X-Frame-Options"] = "DENY"
@@ -117,6 +153,7 @@ def observe_rag_stage(stage: str, duration_ms: float) -> None:
         for upper in _RAG_STAGE_BUCKETS_SEC:
             if sec <= upper:
                 _rag_stage_buckets[(stage, upper)] += 1
+        _flush_multiproc_snapshot_locked()
 
 
 def record_llm_call(provider: str, model: str, outcome: str, duration_ms: float = 0.0) -> None:
@@ -128,53 +165,163 @@ def record_llm_call(provider: str, model: str, outcome: str, duration_ms: float 
     with _lock:
         _llm_call_counts[(prov, mdl, out)] += 1
         _llm_call_duration_sum[(prov, out)] += sec
+        _flush_multiproc_snapshot_locked()
 
 
 def record_rag_answer(answer_status: str, verification_status: str = "not_run") -> None:
     """Record grounded/needs_confirmation/degraded/failed answer outcomes."""
     with _lock:
         _rag_answer_counts[(str(answer_status or "unknown"), str(verification_status or "not_run"))] += 1
+        _flush_multiproc_snapshot_locked()
+
+
+def _metrics_multiproc_dir() -> Path | None:
+    raw = (os.getenv("YBT_METRICS_DIR") or os.getenv("PROMETHEUS_MULTIPROC_DIR") or "").strip()
+    return Path(raw) if raw else None
+
+
+def _flush_multiproc_snapshot_locked() -> None:
+    """Persist per-PID counter/histogram snapshots when multi-worker aggregation is enabled."""
+    target_dir = _metrics_multiproc_dir()
+    if target_dir is None:
+        return
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "pid": os.getpid(),
+            "request_counts": [[m, r, s, c] for (m, r, s), c in _request_counts.items()],
+            "request_duration_ms": [[m, r, d] for (m, r), d in _request_duration_ms.items()],
+            "http_hist_buckets": [[m, r, u, c] for (m, r, u), c in _http_hist_buckets.items()],
+            "http_hist_sum": [[m, r, v] for (m, r), v in _http_hist_sum.items()],
+            "http_hist_count": [[m, r, c] for (m, r), c in _http_hist_count.items()],
+            "rag_stage_buckets": [[s, u, c] for (s, u), c in _rag_stage_buckets.items()],
+            "rag_stage_sum": [[s, v] for s, v in _rag_stage_sum.items()],
+            "rag_stage_count": [[s, c] for s, c in _rag_stage_count.items()],
+            "llm_call_counts": [[p, m, o, c] for (p, m, o), c in _llm_call_counts.items()],
+            "llm_call_duration_sum": [[p, o, v] for (p, o), v in _llm_call_duration_sum.items()],
+            "rag_answer_counts": [[a, v, c] for (a, v), c in _rag_answer_counts.items()],
+        }
+        tmp_path = target_dir / f".worker-{os.getpid()}-{threading.get_ident()}.tmp"
+        final_path = target_dir / f"worker-{os.getpid()}.json"
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(final_path)
+    except OSError:
+        logger.debug("Failed to flush multiprocess metrics snapshot", exc_info=True)
+
+
+def _aggregate_metrics_locked():
+    req_counts: dict[tuple[str, str, int], int] = defaultdict(int, _request_counts)
+    req_dur_ms: dict[tuple[str, str], float] = defaultdict(float, _request_duration_ms)
+    http_buckets: dict[tuple[str, str, float], int] = defaultdict(int, _http_hist_buckets)
+    http_sum: dict[tuple[str, str], float] = defaultdict(float, _http_hist_sum)
+    http_count: dict[tuple[str, str], int] = defaultdict(int, _http_hist_count)
+    rag_buckets: dict[tuple[str, float], int] = defaultdict(int, _rag_stage_buckets)
+    rag_sum: dict[str, float] = defaultdict(float, _rag_stage_sum)
+    rag_count: dict[str, int] = defaultdict(int, _rag_stage_count)
+    llm_counts: dict[tuple[str, str, str], int] = defaultdict(int, _llm_call_counts)
+    llm_dur: dict[tuple[str, str], float] = defaultdict(float, _llm_call_duration_sum)
+    rag_ans: dict[tuple[str, str], int] = defaultdict(int, _rag_answer_counts)
+
+    target_dir = _metrics_multiproc_dir()
+    if target_dir is not None and target_dir.is_dir():
+        my_pid = os.getpid()
+        for snap_file in sorted(target_dir.glob("worker-*.json")):
+            try:
+                snap = json.loads(snap_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if snap.get("pid") == my_pid:
+                continue
+            for m, r, s, c in snap.get("request_counts", []):
+                req_counts[(m, r, int(s))] += int(c)
+            for m, r, d in snap.get("request_duration_ms", []):
+                req_dur_ms[(m, r)] += float(d)
+            for m, r, u, c in snap.get("http_hist_buckets", []):
+                http_buckets[(m, r, float(u))] += int(c)
+            for m, r, v in snap.get("http_hist_sum", []):
+                http_sum[(m, r)] += float(v)
+            for m, r, c in snap.get("http_hist_count", []):
+                http_count[(m, r)] += int(c)
+            for s, u, c in snap.get("rag_stage_buckets", []):
+                rag_buckets[(s, float(u))] += int(c)
+            for s, v in snap.get("rag_stage_sum", []):
+                rag_sum[s] += float(v)
+            for s, c in snap.get("rag_stage_count", []):
+                rag_count[s] += int(c)
+            for p, m, o, c in snap.get("llm_call_counts", []):
+                llm_counts[(p, m, o)] += int(c)
+            for p, o, v in snap.get("llm_call_duration_sum", []):
+                llm_dur[(p, o)] += float(v)
+            for a, v, c in snap.get("rag_answer_counts", []):
+                rag_ans[(a, v)] += int(c)
+
+    return (
+        req_counts,
+        req_dur_ms,
+        http_buckets,
+        http_sum,
+        http_count,
+        rag_buckets,
+        rag_sum,
+        rag_count,
+        llm_counts,
+        llm_dur,
+        rag_ans,
+    )
 
 
 def render_metrics() -> str:
     lines = ["# HELP ybt_http_requests_total Total HTTP requests", "# TYPE ybt_http_requests_total counter"]
     with _lock:
-        for (method, route, status), count in sorted(_request_counts.items()):
+        (
+            req_counts,
+            req_dur_ms,
+            http_buckets,
+            http_sum,
+            http_count,
+            rag_buckets,
+            rag_sum,
+            rag_count,
+            llm_counts,
+            llm_dur,
+            rag_ans,
+        ) = _aggregate_metrics_locked()
+        for (method, route, status), count in sorted(req_counts.items()):
             lines.append(f'ybt_http_requests_total{{method="{_escape(method)}",route="{_escape(route)}",status="{status}"}} {count}')
         lines += ["# HELP ybt_http_request_duration_ms_total Total HTTP request duration", "# TYPE ybt_http_request_duration_ms_total counter"]
-        for (method, route), duration in sorted(_request_duration_ms.items()):
+        for (method, route), duration in sorted(req_dur_ms.items()):
             lines.append(f'ybt_http_request_duration_ms_total{{method="{_escape(method)}",route="{_escape(route)}"}} {duration:.3f}')
         lines += [
             "# HELP ybt_http_request_duration_seconds HTTP request latency histogram",
             "# TYPE ybt_http_request_duration_seconds histogram",
         ]
-        for (method, route), count in sorted(_http_hist_count.items()):
+        for (method, route), count in sorted(http_count.items()):
             m_esc, r_esc = _escape(method), _escape(route)
             for upper in _HTTP_LATENCY_BUCKETS_SEC:
-                bucket_count = _http_hist_buckets.get((method, route, upper), 0)
+                bucket_count = http_buckets.get((method, route, upper), 0)
                 lines.append(f'ybt_http_request_duration_seconds_bucket{{method="{m_esc}",route="{r_esc}",le="{upper}"}} {bucket_count}')
             lines.append(f'ybt_http_request_duration_seconds_bucket{{method="{m_esc}",route="{r_esc}",le="+Inf"}} {count}')
-            lines.append(f'ybt_http_request_duration_seconds_sum{{method="{m_esc}",route="{r_esc}"}} {_http_hist_sum[(method, route)]:.6f}')
+            lines.append(f'ybt_http_request_duration_seconds_sum{{method="{m_esc}",route="{r_esc}"}} {http_sum[(method, route)]:.6f}')
             lines.append(f'ybt_http_request_duration_seconds_count{{method="{m_esc}",route="{r_esc}"}} {count}')
 
         lines += [
             "# HELP ybt_rag_stage_duration_seconds RAG pipeline stage latency histogram",
             "# TYPE ybt_rag_stage_duration_seconds histogram",
         ]
-        for stage, count in sorted(_rag_stage_count.items()):
+        for stage, count in sorted(rag_count.items()):
             s_esc = _escape(stage)
             for upper in _RAG_STAGE_BUCKETS_SEC:
-                bucket_count = _rag_stage_buckets.get((stage, upper), 0)
+                bucket_count = rag_buckets.get((stage, upper), 0)
                 lines.append(f'ybt_rag_stage_duration_seconds_bucket{{stage="{s_esc}",le="{upper}"}} {bucket_count}')
             lines.append(f'ybt_rag_stage_duration_seconds_bucket{{stage="{s_esc}",le="+Inf"}} {count}')
-            lines.append(f'ybt_rag_stage_duration_seconds_sum{{stage="{s_esc}"}} {_rag_stage_sum[stage]:.6f}')
+            lines.append(f'ybt_rag_stage_duration_seconds_sum{{stage="{s_esc}"}} {rag_sum[stage]:.6f}')
             lines.append(f'ybt_rag_stage_duration_seconds_count{{stage="{s_esc}"}} {count}')
 
         lines += [
             "# HELP ybt_llm_calls_total Total LLM invocations by provider, model, and outcome",
             "# TYPE ybt_llm_calls_total counter",
         ]
-        for (provider, model, outcome), count in sorted(_llm_call_counts.items()):
+        for (provider, model, outcome), count in sorted(llm_counts.items()):
             lines.append(
                 f'ybt_llm_calls_total{{provider="{_escape(provider)}",model="{_escape(model)}",outcome="{_escape(outcome)}"}} {count}'
             )
@@ -182,7 +329,7 @@ def render_metrics() -> str:
             "# HELP ybt_llm_call_duration_seconds_total Total LLM call latency in seconds",
             "# TYPE ybt_llm_call_duration_seconds_total counter",
         ]
-        for (provider, outcome), total_sec in sorted(_llm_call_duration_sum.items()):
+        for (provider, outcome), total_sec in sorted(llm_dur.items()):
             lines.append(
                 f'ybt_llm_call_duration_seconds_total{{provider="{_escape(provider)}",outcome="{_escape(outcome)}"}} {total_sec:.6f}'
             )
@@ -191,7 +338,7 @@ def render_metrics() -> str:
             "# HELP ybt_rag_answers_total Grounded Q&A answers by status and verification",
             "# TYPE ybt_rag_answers_total counter",
         ]
-        for (ans_status, verification), count in sorted(_rag_answer_counts.items()):
+        for (ans_status, verification), count in sorted(rag_ans.items()):
             lines.append(
                 f'ybt_rag_answers_total{{status="{_escape(ans_status)}",verification="{_escape(verification)}"}} {count}'
             )

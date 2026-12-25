@@ -4,6 +4,15 @@
 
 :root {
   color-scheme: light;
+  --ui-bg: #f3f5f9;
+  --ui-surface: #ffffff;
+  --ui-ink: #182a44;
+  --ui-muted: #546680;
+  --ui-line: #e0e6ef;
+  --ui-brand: #2356ce;
+  --ui-brand-hover: #1746b6;
+  --ui-brand-soft: #edf3ff;
+  --ui-focus: #7ca7ff;
 }
 
 body {
@@ -19,22 +28,22 @@ textarea {
 }
 
 ::selection {
-  @apply bg-pine-200 text-pine-900;
+  @apply bg-brand-100 text-brand-900;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #c4d0dd transparent;
+  scrollbar-color: #ced7e5 transparent;
 }
 
 *::-webkit-scrollbar {
-  height: 8px;
-  width: 8px;
+  height: 7px;
+  width: 7px;
 }
 
 *::-webkit-scrollbar-thumb {
   border-radius: 9999px;
-  background: #c4d0dd;
+  background: #ced7e5;
 }
 
 *::-webkit-scrollbar-track {
@@ -43,31 +52,31 @@ textarea {
 
 @layer components {
   .control {
-    @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-pine-400 focus:ring-2 focus:ring-pine-500/15 disabled:cursor-not-allowed disabled:bg-mist disabled:text-slate-400;
+    @apply w-full rounded-[7px] border border-[#cbd6e6] bg-white px-3 py-2 text-sm text-ink shadow-xs outline-none transition placeholder:text-slate-400 hover:border-[#b3c7ec] focus:border-brand-500 focus:ring-2 focus:ring-[#7ca7ff]/40 disabled:cursor-not-allowed disabled:bg-mist disabled:text-slate-500;
   }
 
   .button {
-    @apply inline-flex h-9 shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent px-3.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pine-500/25 active:translate-y-px disabled:pointer-events-none disabled:opacity-55;
+    @apply inline-flex min-h-9 shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] border border-transparent px-3.5 text-[13px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7ca7ff] focus-visible:ring-offset-1 active:translate-y-px disabled:pointer-events-none disabled:opacity-55;
   }
 
   .button-primary {
-    @apply button bg-pine text-white shadow-xs hover:bg-pine-700;
+    @apply button border-brand-600 bg-brand-600 text-white shadow-xs hover:bg-brand-700;
   }
 
   .button-secondary {
-    @apply button border-line bg-white text-ink shadow-xs hover:border-slate-300 hover:bg-mist;
+    @apply button border-[#d5deeb] bg-white text-ink shadow-xs hover:border-[#b3c7ec] hover:bg-brand-50 hover:text-brand-700;
   }
 
   .button-danger {
-    @apply button bg-coral text-white shadow-xs hover:bg-coral-700;
+    @apply button border-coral bg-coral text-white shadow-xs hover:bg-coral-700;
   }
 
   .button-ghost {
-    @apply button text-slate-600 hover:bg-slate-900/5 hover:text-ink;
+    @apply button text-muted hover:bg-brand-50 hover:text-brand-700;
   }
 
   .panel {
-    @apply rounded-xl border border-line bg-white shadow-card;
+    @apply rounded-[11px] border border-line bg-white shadow-card;
   }
 
   .panel-header {
@@ -79,27 +88,27 @@ textarea {
   }
 
   .badge {
-    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium;
   }
 
   .badge-success {
-    @apply badge border-pine-200 bg-pine-50 text-pine-700;
+    @apply badge border-[#b7e4d4] bg-[#e1f5ed] text-[#14634c];
   }
 
   .badge-danger {
-    @apply badge border-coral-200 bg-coral-50 text-coral-700;
+    @apply badge border-[#f5c2c2] bg-[#ffebeb] text-[#ae3535];
   }
 
   .badge-warning {
-    @apply badge border-gold-200 bg-gold-50 text-gold-700;
+    @apply badge border-[#f5dfa8] bg-[#fff3da] text-[#925001];
   }
 
   .badge-info {
-    @apply badge border-sky-200 bg-sky-50 text-sky-700;
+    @apply badge border-[#c5d9ff] bg-[#eaf1ff] text-[#2553a3];
   }
 
   .badge-neutral {
-    @apply badge border-slate-200 bg-slate-100 text-slate-600;
+    @apply badge border-line bg-[#f0f3f8] text-[#50647d];
   }
 
   /* Header / body rows for the div-grid tables used across pages. */

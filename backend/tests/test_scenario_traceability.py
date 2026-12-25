@@ -1326,13 +1326,16 @@ def test_scenario_mappings_adopt_drafts_quality_checks_and_knowledge_search() ->
         business_with_draft = _put(
             client,
             f"/api/scenario-business-mappings/{business['id']}",
-            {"final_content": "人工业务口径"},
+            {"final_content": "人工业务口径", "expected_record_version": business["record_version"]},
         )
         generated_business = _post(client, f"/api/scenario-business-mappings/{business['id']}/generate-draft", {})
         adopted_business = _post(
             client,
             f"/api/scenario-business-mappings/{business['id']}/adopt-ai-draft",
-            {},
+            {
+                "expected_draft_hash": generated_business["ai_draft_hash"],
+                "expected_record_version": generated_business["record_version"],
+            },
         )
         assert business_with_draft["final_content"] == "人工业务口径"
         assert generated_business["final_content"] == "人工业务口径"
@@ -1342,13 +1345,16 @@ def test_scenario_mappings_adopt_drafts_quality_checks_and_knowledge_search() ->
         lineage_with_draft = _put(
             client,
             f"/api/scenario-technical-lineages/{lineage['id']}",
-            {"final_content": "人工技术口径"},
+            {"final_content": "人工技术口径", "expected_record_version": lineage["record_version"]},
         )
         generated_lineage = _post(client, f"/api/scenario-technical-lineages/{lineage['id']}/generate-draft", {})
         adopted_lineage = _post(
             client,
             f"/api/scenario-technical-lineages/{lineage['id']}/adopt-ai-draft",
-            {},
+            {
+                "expected_draft_hash": generated_lineage["ai_draft_hash"],
+                "expected_record_version": generated_lineage["record_version"],
+            },
         )
         assert lineage_with_draft["final_content"] == "人工技术口径"
         assert generated_lineage["final_content"] == "人工技术口径"

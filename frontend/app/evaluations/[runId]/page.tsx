@@ -191,7 +191,7 @@ export default function Page() {
           </div>
           <div className="stat-card">
             <div className="stat-label">首条命中率</div>
-            <div className="stat-value">{formatRatio(metrics?.top1_hit_rate)}</div>
+            <div className="stat-value">{view.top1HitRateText}</div>
           </div>
           <div className="stat-card">
             <div className="stat-label">召回率（前 10 条）</div>

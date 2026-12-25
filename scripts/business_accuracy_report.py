@@ -62,7 +62,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name}: {value} (threshold {threshold:.0%})")
     scoring = report["answer_scoring_coverage"]
     scoring_value = "—" if scoring["ratio"] is None else f"{scoring['ratio']:.2%}"
+    exec_cov = report["answer_execution_coverage"]
+    exec_value = "—" if exec_cov["ratio"] is None else f"{exec_cov['ratio']:.2%}"
+    print(
+        f"answer_execution_coverage: {exec_value} "
+        f"({exec_cov['numerator']}/{exec_cov['denominator']})"
+    )
     print(f"answer_scoring_coverage: {scoring_value}")
+    print(
+        f"retrieval_passed={report['retrieval_evaluation']['thresholds_passed']} "
+        f"qa_passed={report['qa_evaluation']['thresholds_passed']}"
+    )
+    for category, cat_data in report.get("category_metrics", {}).items():
+        acc = cat_data["metrics"]["answer_correctness"]
+        nc = cat_data["needs_confirmation_rate"]
+        acc_str = "—" if acc["ratio"] is None else f"{acc['ratio']:.2%} ({acc['numerator']}/{acc['denominator']})"
+        nc_str = "—" if nc["ratio"] is None else f"{nc['ratio']:.2%} ({nc['numerator']}/{nc['denominator']})"
+        print(f"category[{category}]: answer_correctness={acc_str} needs_confirmation_rate={nc_str}")
     print(
         f"cases={report['case_count']} observed={report['observed_case_count']} "
         f"not_run={len(report['not_run_case_ids'])}"

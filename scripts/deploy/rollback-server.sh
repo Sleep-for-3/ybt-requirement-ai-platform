@@ -45,6 +45,29 @@ fi
 
 echo "[回滚] 目标标签 $TARGET_TAG（commit $TARGET_COMMIT，build $TARGET_BUILD_TIME）"
 
+# G01: 回退只切换同结构应用镜像，严禁执行 alembic downgrade 删表。
+# 切回旧版应用前必须先停止新草稿任务派发并排空/核对旧版不识别的 4 类草稿任务，避免旧 worker 误消费失败。
+echo "[回滚] 1/4 停止定时派发（beat）并核查人工核对记录与未排空的新版草稿任务"
+"${COMPOSE[@]}" stop beat >/dev/null 2>&1 || true
+
+PRE_ATTESTATION_COUNT="$("${COMPOSE[@]}" exec -T postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT COUNT(*) FROM requirement_artifact_attestations;"' 2>/dev/null | tr -d '[:space:]' || echo "unknown")"
+echo "[回滚] 回滚前人工核对记录数：$PRE_ATTESTATION_COUNT"
+
+INCOMPATIBLE_ACTIVE="$("${COMPOSE[@]}" exec -T postgres sh -c \
+  "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"SELECT COUNT(*) FROM background_jobs WHERE status IN ('queued','running') AND job_type IN ('source_to_mart_draft_generation','mart_to_ybt_draft_generation','scenario_business_draft_generation','scenario_technical_draft_generation');\"" 2>/dev/null | tr -d '[:space:]' || echo "0")"
+if [[ "${INCOMPATIBLE_ACTIVE:-0}" != "0" ]]; then
+  if [[ "${YBT_ROLLBACK_CANCEL_NEW_JOBS:-0}" == "1" ]]; then
+    echo "[回滚] 发现 ${INCOMPATIBLE_ACTIVE} 条新版草稿任务尚未结束；按显式授权取消并隔离后再回退"
+    "${COMPOSE[@]}" exec -T postgres sh -c \
+      "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c \"UPDATE background_jobs SET status='cancelled', error_message='回滚前已隔离新版草稿任务', finished_at=NOW(), lease_owner=NULL, lease_expires_at=NULL WHERE status IN ('queued','running') AND job_type IN ('source_to_mart_draft_generation','mart_to_ybt_draft_generation','scenario_business_draft_generation','scenario_technical_draft_generation');\""
+  else
+    echo "[回滚] 拒绝切换：仍有 ${INCOMPATIBLE_ACTIVE} 条新版草稿任务处于 queued/running，旧版 worker 不识别该类型。" >&2
+    echo "[回滚] 请先等待任务排空，或在确认后以 YBT_ROLLBACK_CANCEL_NEW_JOBS=1 重跑以取消隔离。" >&2
+    exit 1
+  fi
+fi
+
 # 原子写回：先写临时文件，全部成功后一次替换，避免中途失败留下自相矛盾的 .env。
 TMP_ENV="$(mktemp ./.env.rollback.XXXXXX)"
 trap 'rm -f "$TMP_ENV"' EXIT
@@ -132,6 +155,16 @@ curl -fsS -o /dev/null -w 'frontend HTTP %{http_code}\n' "http://127.0.0.1:${FRO
   echo "回滚：前端未响应，停止声明回滚成功" >&2
   exit 1
 }
+
+if [[ "$PRE_ATTESTATION_COUNT" != "unknown" ]]; then
+  POST_ATTESTATION_COUNT="$("${COMPOSE[@]}" exec -T postgres sh -c \
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT COUNT(*) FROM requirement_artifact_attestations;"' 2>/dev/null | tr -d '[:space:]' || echo "unknown")"
+  echo "[回滚] 回滚后人工核对记录数：$POST_ATTESTATION_COUNT（回滚前：$PRE_ATTESTATION_COUNT）"
+  if [[ "$POST_ATTESTATION_COUNT" != "$PRE_ATTESTATION_COUNT" ]]; then
+    echo "回滚告警：人工核对记录条数发生变化（$PRE_ATTESTATION_COUNT -> $POST_ATTESTATION_COUNT），立即中止确认并核账！" >&2
+    exit 1
+  fi
+fi
 
 echo "[回滚] 完成：$TARGET_TAG（commit $REPORTED），身份与镜像一致"
 "${COMPOSE[@]}" ps

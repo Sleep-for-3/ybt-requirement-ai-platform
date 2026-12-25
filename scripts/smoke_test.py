@@ -212,6 +212,124 @@ def _await_column_profile(client: httpx.Client, base: str, response: dict, *, ti
     return _get_json(client, f"{base}/profile-tasks/{task_id}")
 
 
+def _activate_and_apply_template(client: httpx.Client, base: str, template: dict) -> dict:
+    """G03: 监管模板应用前必须完成审核与激活，禁止直接 apply 未激活草稿。"""
+    version_id = template.get("version_id") or template.get("template_version_id")
+    if not version_id:
+        detail = _get_json(client, f"{base}/templates/{template['template_id']}/detail")
+        versions = detail.get("versions") or []
+        if versions:
+            version_id = versions[0]["id"]
+    if version_id:
+        _post_json(client, f"{base}/templates/versions/{version_id}/review", {})
+        _post_json(client, f"{base}/templates/versions/{version_id}/activate", {})
+    return _post_json(client, f"{base}/templates/{template['template_id']}/apply", {})
+
+
+def _generate_draft_and_readback(
+    client: httpx.Client,
+    base: str,
+    *,
+    post_path: str,
+    get_path: str,
+    allow_blocked: bool = False,
+) -> tuple[dict, dict | None]:
+    """G03: 兼容 inline 同步返回与 Celery 202 异步队列，终态后回读最新实体。
+
+    当 ``allow_blocked=True`` 且默认预算触发 ``generation-blocked`` 时，核验业务行未被
+    错误写入并返回 ``(current_entity, blocked_info)``。
+    """
+    before = _get_json(client, f"{base}{get_path}")
+    response = _send_with_session_renewal(client, "post", f"{base}{post_path}", json={})
+    if response.status_code == 409 and allow_blocked:
+        detail = response.json().get("detail")
+        if isinstance(detail, dict) and detail.get("code") == "generation-blocked":
+            after = _get_json(client, f"{base}{get_path}")
+            if after.get("ai_generated_content") != before.get("ai_generated_content") or after.get("final_content") != before.get("final_content"):
+                raise AssertionError(f"预算超限被拦截后发生错误写入: {get_path}")
+            return after, {"blocked": True, "mode": "sync_409", "reasons": detail.get("reasons") or [], "context_budget": detail.get("context_budget")}
+    response.raise_for_status()
+    body = response.json()
+    if response.status_code == 202 or (isinstance(body, dict) and "job_id" in body):
+        job = _await_job(client, base, int(body["job_id"]))
+        after = _get_json(client, f"{base}{get_path}")
+        if job.get("status") == "completed":
+            return after, None
+        error_text = str(job.get("error_message") or "")
+        if allow_blocked and "generation-blocked" in error_text:
+            if after.get("ai_generated_content") != before.get("ai_generated_content") or after.get("final_content") != before.get("final_content"):
+                raise AssertionError(f"异步任务预算超限被拦截后发生错误写入: {get_path}")
+            return after, {"blocked": True, "mode": "async_job", "job_id": job["id"], "status": job["status"], "error_message": error_text}
+        raise AssertionError(f"草稿生成任务失败: {post_path} status={job.get('status')} error={error_text}")
+    return body, None
+
+
+def _run_bounded_in_budget_smoke(client: httpx.Client, base: str, bank_id: int, excel_path: Path) -> dict:
+    """G03: 在未放宽生产默认上限（30 事实 / 6000 字符）的前提下，验证可成功的小规模样本端到端闭环。"""
+    project = _post_json(
+        client,
+        f"{base}/projects",
+        {
+            "name": f"G03 预算内成功冒烟样本 {time.strftime('%Y%m%d-%H%M%S')}" if _REUSE_EXISTING else "G03 预算内成功冒烟样本",
+            "institution_id": bank_id,
+            "bank_name": "示例银行",
+            "description": "验证默认预算下模板审核激活、异步生成、人工采用与状态保护闭环",
+            "governance_workflow_enabled": True,
+        },
+    )
+    pid = project["id"]
+    with excel_path.open("rb") as file:
+        tpl = _post_file(
+            client,
+            f"{base}/templates/upload",
+            data={"project_id": str(pid)},
+            files={"file": ("一表通模板.xlsx", file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    applied = _activate_and_apply_template(client, base, tpl)
+    fields = _get_json(client, f"{base}/fields?project_id={pid}")
+    target_field = fields[0]
+    scenario = _post_json(
+        client,
+        f"{base}/projects/{pid}/scenarios",
+        {"scenario_code": "BOUNDED_DEBIT", "scenario_name": "预算内借记卡", "enabled": True},
+    )
+    biz = _post_json(
+        client,
+        f"{base}/target-fields/{target_field['id']}/scenarios/{scenario['id']}/business-mapping",
+        {"business_definition": "借记卡客户证件类型按有效客户维护。", "final_content": "预算内人工初稿"},
+    )
+    gen_biz, blocked = _generate_draft_and_readback(
+        client,
+        base,
+        post_path=f"/scenario-business-mappings/{biz['id']}/generate-draft",
+        get_path=f"/scenario-business-mappings/{biz['id']}",
+        allow_blocked=False,
+    )
+    assert blocked is None
+    if not (gen_biz.get("ai_generated_content") or "").strip():
+        raise AssertionError("预算内样本未生成 AI 业务草稿")
+    if gen_biz.get("final_content") != "预算内人工初稿":
+        raise AssertionError("预算内样本生成草稿意外覆盖了人工初稿")
+    adopted = _post_json(
+        client,
+        f"{base}/scenario-business-mappings/{biz['id']}/adopt-ai-draft",
+        {
+            "expected_draft_hash": gen_biz["ai_draft_hash"],
+            "expected_record_version": gen_biz["record_version"],
+        },
+    )
+    if adopted.get("final_content") != gen_biz["ai_generated_content"] or adopted.get("business_confirm_status") != "draft":
+        raise AssertionError("预算内样本人工采用结果不符合预期")
+    return {
+        "project_id": pid,
+        "template_applied_fields": applied.get("created_fields", applied.get("field_count")),
+        "business_mapping_id": biz["id"],
+        "ai_draft_chars": len(gen_biz["ai_generated_content"]),
+        "adopted_status": adopted["business_confirm_status"],
+        "passed": True,
+    }
+
+
 def main() -> None:
     base = os.getenv("SMOKE_BASE_URL", "http://127.0.0.1:8000/api")
     # Real providers (and the inline queue, which runs jobs inside the request)
@@ -292,7 +410,8 @@ def main() -> None:
                 data={"project_id": str(project_id)},
                 files={"file": ("一表通模板.xlsx", file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
             )
-        apply_result = _post_json(client, f"{base}/templates/{template['template_id']}/apply", {})
+        apply_result = _activate_and_apply_template(client, base, template)
+        bounded_smoke = _run_bounded_in_budget_smoke(client, base, bank["id"], excel_path)
 
         with traceability_path.open("rb") as file:
             traceability_template = _post_file(
@@ -469,11 +588,31 @@ def main() -> None:
             raise AssertionError("敏感字段不应返回 top values")
 
         manual_business = "人工确认：借记卡场景证件类型按有效借记卡客户业务定义维护。"
-        _put_json(client, f"{base}/scenario-business-mappings/{scenario_business['id']}", {"final_content": manual_business})
-        generated_business = _post_json(client, f"{base}/scenario-business-mappings/{scenario_business['id']}/generate-draft", {})
+        _put_json(
+            client,
+            f"{base}/scenario-business-mappings/{scenario_business['id']}",
+            {"final_content": manual_business, "expected_record_version": scenario_business["record_version"]},
+        )
+        generated_business, business_budget_block = _generate_draft_and_readback(
+            client,
+            base,
+            post_path=f"/scenario-business-mappings/{scenario_business['id']}/generate-draft",
+            get_path=f"/scenario-business-mappings/{scenario_business['id']}",
+            allow_blocked=True,
+        )
         if generated_business["final_content"] != manual_business:
             raise AssertionError("AI 场景业务草稿覆盖了人工 final_content")
-        adopted_business = _post_json(client, f"{base}/scenario-business-mappings/{scenario_business['id']}/adopt-ai-draft", {})
+        if business_budget_block is None and (generated_business.get("ai_generated_content") or "").strip():
+            adopted_business = _post_json(
+                client,
+                f"{base}/scenario-business-mappings/{scenario_business['id']}/adopt-ai-draft",
+                {
+                    "expected_draft_hash": generated_business["ai_draft_hash"],
+                    "expected_record_version": generated_business["record_version"],
+                },
+            )
+        else:
+            adopted_business = generated_business
         _post_json(client, f"{base}/mappings/scenario_business/{scenario_business['id']}/evidence", {
             "evidence_type": "manual_note", "source_name": "Smoke 脱敏业务访谈记录",
             "evidence_summary": "业务部门确认场景业务口径。",
@@ -483,13 +622,33 @@ def main() -> None:
             raise AssertionError(f"治理模式旧业务确认接口必须返回 409，实际为 {legacy_business_confirm.status_code}")
 
         manual_technical = "人工确认：来源为 ECIF.ecif_customer.cert_type，按借记卡有效客户范围取值。"
-        _put_json(client, f"{base}/scenario-technical-lineages/{scenario_lineage['id']}", {"final_content": manual_technical})
-        generated_lineage = _post_json(client, f"{base}/scenario-technical-lineages/{scenario_lineage['id']}/generate-draft", {})
+        _put_json(
+            client,
+            f"{base}/scenario-technical-lineages/{scenario_lineage['id']}",
+            {"final_content": manual_technical, "expected_record_version": scenario_lineage["record_version"]},
+        )
+        generated_lineage, technical_budget_block = _generate_draft_and_readback(
+            client,
+            base,
+            post_path=f"/scenario-technical-lineages/{scenario_lineage['id']}/generate-draft",
+            get_path=f"/scenario-technical-lineages/{scenario_lineage['id']}",
+            allow_blocked=True,
+        )
         if generated_lineage["final_content"] != manual_technical:
             raise AssertionError("AI 场景技术草稿覆盖了人工 final_content")
-        if "安全探查摘要" not in generated_lineage["ai_generated_content"]:
-            raise AssertionError("AI 场景技术草稿未引用目录探查摘要")
-        adopted_lineage = _post_json(client, f"{base}/scenario-technical-lineages/{scenario_lineage['id']}/adopt-ai-draft", {})
+        if technical_budget_block is None:
+            if "安全探查摘要" not in (generated_lineage.get("ai_generated_content") or ""):
+                raise AssertionError("AI 场景技术草稿未引用目录探查摘要")
+            adopted_lineage = _post_json(
+                client,
+                f"{base}/scenario-technical-lineages/{scenario_lineage['id']}/adopt-ai-draft",
+                {
+                    "expected_draft_hash": generated_lineage["ai_draft_hash"],
+                    "expected_record_version": generated_lineage["record_version"],
+                },
+            )
+        else:
+            adopted_lineage = generated_lineage
         _post_json(client, f"{base}/mappings/scenario_technical/{scenario_lineage['id']}/evidence", {
             "evidence_type": "manual_note", "source_name": "Smoke 脱敏技术访谈记录",
             "evidence_summary": "科技部门确认场景技术溯源。",
@@ -565,8 +724,20 @@ def main() -> None:
                 "evidence_summary": "证明 cert_type 有 01、02 和空值，需要口径说明码值转换和空值处理。",
             },
         )
-        source_draft = _post_json(client, f"{base}/source-to-mart-mappings/{source_to_mart['id']}/generate-draft", {})
-        ybt_draft = _post_json(client, f"{base}/mart-to-ybt-mappings/{mart_to_ybt['id']}/generate-draft", {})
+        source_draft, source_budget_block = _generate_draft_and_readback(
+            client,
+            base,
+            post_path=f"/source-to-mart-mappings/{source_to_mart['id']}/generate-draft",
+            get_path=f"/source-to-mart-mappings/{source_to_mart['id']}",
+            allow_blocked=True,
+        )
+        ybt_draft, ybt_budget_block = _generate_draft_and_readback(
+            client,
+            base,
+            post_path=f"/mart-to-ybt-mappings/{mart_to_ybt['id']}/generate-draft",
+            get_path=f"/mart-to-ybt-mappings/{mart_to_ybt['id']}",
+            allow_blocked=True,
+        )
         source_final = _put_json(
             client,
             f"{base}/source-to-mart-mappings/{source_to_mart['id']}",
@@ -883,6 +1054,13 @@ insert into YBT_CUSTOMER (CERT_TYPE) select cert_type from mart_customer;
             "uat": uat_smoke,
             "ai_runtime_provider": runtime_status["llm"]["provider"],
             "model_call_count": model_calls["total"],
+            "bounded_in_budget_smoke": bounded_smoke,
+            "default_budget_blocked_checks": {
+                "scenario_business": business_budget_block,
+                "scenario_technical": technical_budget_block,
+                "source_to_mart": source_budget_block,
+                "mart_to_ybt": ybt_budget_block,
+            },
         }
         print(json.dumps(output, ensure_ascii=False, indent=2))
 

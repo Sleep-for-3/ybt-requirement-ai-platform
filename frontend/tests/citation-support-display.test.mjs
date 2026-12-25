@@ -12,6 +12,8 @@ import test from "node:test";
 import {
   answerStatusNotice,
   coverageText,
+  decisionLabel,
+  isActionExecutable,
   supportCounts,
   supportVerificationNotice,
 } from "../lib/knowledge-contract.mjs";
@@ -139,4 +141,48 @@ test("缺字段与脏数据不得抛异常", () => {
     assert.doesNotThrow(() => supportCounts(value));
     assert.doesNotThrow(() => supportVerificationNotice(value));
   }
+});
+
+test("R1 决策语义：clarify / deny / 数值校验失败绝不显示已批准或可执行，历史缺字段默认不可执行", () => {
+  // 旧历史记录无 action_executable 字段 -> 默认不可执行
+  assert.equal(isActionExecutable({ answer_status: "grounded" }), false);
+  assert.equal(isActionExecutable({ answer_status: "grounded", action_executable: false }), false);
+  assert.equal(isActionExecutable(null), false);
+
+  // clarify 即使证据已验证，也必须是 warning 提示需补充澄清，不得冒充批准放行
+  const clarify = answerStatusNotice({
+    answer_status: "needs_confirmation",
+    decision: "clarify",
+    evidence_verified: true,
+    action_executable: false,
+    citation_support: { enabled: true, verification: "verified", claims_total: 1, claims_judged: 1 },
+  });
+  assert.equal(clarify.tone, "warning");
+  assert.match(clarify.text, /需补充前提条件或澄清信息/);
+  assert.match(clarify.text, /不可直接放行/);
+  assert.doesNotMatch(clarify.text, /已批准|可直接执行/);
+
+  // deny 必须明确拒绝且 danger
+  const deny = answerStatusNotice({
+    answer_status: "needs_confirmation",
+    decision: "deny",
+    action_executable: false,
+  });
+  assert.equal(deny.tone, "danger");
+  assert.match(deny.text, /已被拒绝，不可执行/);
+
+  // 确定性数值校验失败 -> danger 且不可采纳，不回显英文码
+  const numFail = answerStatusNotice({
+    answer_status: "needs_confirmation",
+    decision: "review",
+    numeric_validation: { passed: false, reason_codes: ["numeric_value_mismatch"] },
+  });
+  assert.equal(numFail.tone, "danger");
+  assert.equal(numFail.verification, "unsupported");
+  assert.match(numFail.text, /金融数值或口径校验未通过/);
+  assert.doesNotMatch(numFail.text, ASCII_LETTER);
+
+  assert.equal(decisionLabel("clarify"), "需补充澄清");
+  assert.equal(decisionLabel("deny"), "规则拒绝");
+  assert.equal(decisionLabel("review"), "待人工复核");
 });

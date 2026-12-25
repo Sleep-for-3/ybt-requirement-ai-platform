@@ -234,6 +234,8 @@ export default function ReadinessPage() {
   const [refreezeNotice, setRefreezeNotice] = useState("");
   const [refreezeError, setRefreezeError] = useState("");
   const [deliveryReload, setDeliveryReload] = useState(0);
+  const [deliveryOffset, setDeliveryOffset] = useState(0);
+  const deliveryPageSize = 200;
   const [freshness, setFreshness] = useState<ScriptBasisFreshnessResponse | null>(null);
   const [freshnessError, setFreshnessError] = useState("");
   const [freshnessFor, setFreshnessFor] = useState<ScriptBasisFreshnessItem | null>(null);
@@ -923,7 +925,8 @@ const [worklistArchiveBusy, setWorklistArchiveBusy] = useState(false);
 
   // 交付状态单独加载：重新冻结之后要能就地刷新，而不是让整页重新请求准备度与覆盖度。
   useEffect(() => {
-    apiGet<DeliveryStatusResponse>(`/projects/${projectId}/requirements-status`)
+    const query = deliveryOffset > 0 ? `?limit=${deliveryPageSize}&offset=${deliveryOffset}` : `?limit=${deliveryPageSize}&offset=0`;
+    apiGet<DeliveryStatusResponse>(`/projects/${projectId}/requirements-status${query}`)
       .then((payload) => {
         setDelivery(payload);
         setDeliveryError("");
@@ -931,7 +934,7 @@ const [worklistArchiveBusy, setWorklistArchiveBusy] = useState(false);
       .catch((reason) =>
         setDeliveryError(describeError(reason, "需求交付状态读取失败，该区块不影响上方准备度，可稍后刷新。")),
       );
-  }, [projectId, deliveryReload]);
+  }, [projectId, deliveryReload, deliveryOffset]);
 
   // 打开「脚本依据」时顺带取"这次脚本更新到底改了哪些目标字段"：只读，且只对同一脚本文件的版本比较。
   async function reloadFreshness(): Promise<void> {
@@ -1653,8 +1656,36 @@ const [worklistArchiveBusy, setWorklistArchiveBusy] = useState(false);
                   })}
                 </tbody>
               </table>
-              {delivery.truncated ? (
-                <p className="mt-2 text-[11px] text-slate-500">需求数量超过单次聚合上限，这里只展示前 {delivery.items.length} 条。</p>
+              {((delivery.total_count ?? delivery.requirement_count) > delivery.items.length || deliveryOffset > 0 || delivery.truncated) ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2 text-xs text-slate-600">
+                  <span>
+                    共 {delivery.total_count ?? delivery.requirement_count} 条需求，当前展示第{" "}
+                    {delivery.items.length ? deliveryOffset + 1 : 0}–{deliveryOffset + delivery.items.length} 条
+                    （上方汇总基于全量需求统计）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      className="button-secondary h-7 px-2.5 text-xs"
+                      disabled={deliveryOffset <= 0}
+                      onClick={() => setDeliveryOffset((current) => Math.max(0, current - deliveryPageSize))}
+                      type="button"
+                    >
+                      上一页
+                    </button>
+                    <button
+                      className="button-secondary h-7 px-2.5 text-xs"
+                      disabled={!(delivery.has_more ?? delivery.truncated)}
+                      onClick={() =>
+                        setDeliveryOffset((current) =>
+                          typeof delivery.next_offset === "number" ? delivery.next_offset : current + deliveryPageSize,
+                        )
+                      }
+                      type="button"
+                    >
+                      下一页
+                    </button>
+                  </div>
+                </div>
               ) : null}
             </div>
             </>

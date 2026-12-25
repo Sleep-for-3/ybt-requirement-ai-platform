@@ -679,13 +679,23 @@ function httpRequest(url, timeoutMs) {
   });
 }
 
+function isProcessAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function terminateProcess(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32" && child.pid) {
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    if (await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    if (!isProcessAlive(child.pid) || await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
     try { child.kill(); } catch { /* taskkill may have already stopped it */ }
-    if (await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
+    if (!isProcessAlive(child.pid) || await waitForProcessExit(child, PROCESS_EXIT_TIMEOUT_MS)) return;
     throw new Error(`Timed out terminating child process ${child.pid}`);
   }
   try { child.kill("SIGTERM"); } catch (error) {

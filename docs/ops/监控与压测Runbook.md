@@ -16,11 +16,15 @@
 
 此外，每次 `grounded_answer()` 均在 `execution_metadata.stage_timings_ms` 与 `app.rag.trace` 结构化日志中输出同一次 `request_id` 关联的 5 阶段耗时（毫秒），可直接对接 ELK/Loki 或 OpenTelemetry Collector。
 
-## 2. 告警规则
+## 2. 告警规则与多进程汇总
+
+多进程部署（例如 `uvicorn --workers 4`）时，配置环境变量 `YBT_METRICS_DIR`（或 `PROMETHEUS_MULTIPROC_DIR`）指向共享临时目录，各 worker 进程会将计数器和直方图原子落盘并在 `/metrics` 渲染时合并输出；部署前请清空该目录中遗留的旧 PID 文件。PromQL 告警全部使用 `sum by (...)` / `max(...)` 聚合以兼容多实例抓取。
 
 标准 Prometheus 告警规则已固化于 [prometheus-alerts.yml](prometheus-alerts.yml)：
-- `YbtHighHttp5xxRate`：5 分钟内 HTTP 5xx > 2%（critical）
+- `YbtHighHttp5xxRate`：5 分钟内 HTTP 5xx > 2%（critical；含显式 5xx 与未捕获 500 异常，均携带 `X-Request-ID`）
 - `YbtHighSearchP95Latency`：混合检索 P95 > 3.0s（warning）
+- `YbtHighAskP95Latency`：有据问答 P95 > 15.0s（warning）
+- `YbtHighAskDegradationRate`：问答降级率 > 5%（critical）
 - `YbtHighLlmDegradationRate`：模型降级/异常率 > 5%（critical）
 - `YbtBackgroundJobQueueBacklog`：队列深度 > 50 持续 10 分钟（warning）
 - `YbtCitationJudgeStageSlow`：引用裁判阶段 P95 > 30s（warning）
@@ -39,7 +43,9 @@
 
 所有三类故障均已固化为自动化回归测试 `backend/tests/test_fault_injection_resilience.py`。
 
-## 4. 容量压测执行（P0-2）
+## 4. 容量压测执行（P0-2 / Q04）
+
+检索（`hybrid_search`）与问答（`grounded_ask`）分别执行独立的 P95、错误率与降级率门禁，任何一项超标或出现 100% 降级均返回非零退出码 `2`。压测须通过 `--cache-state cold|warm` 区分冷启动与预热后的观测结果：
 
 ```bash
 cd ai-platform
@@ -48,14 +54,19 @@ python3 scripts/load_test_capacity.py \
   --base-url http://127.0.0.1:8011 \
   --project-id 9 \
   --mode all \
+  --cache-state warm \
   --requests 30 \
   --concurrency 6 \
   --max-p95-ms 3000 \
   --max-error-rate 0.02 \
+  --max-degraded-rate 0.05 \
+  --max-ask-p95-ms 15000 \
+  --max-ask-error-rate 0.02 \
+  --max-ask-degraded-rate 0.05 \
   --output .local-run/capacity-report.json
 ```
 
-退出码 `0` 表示延迟与错误率达标，`2` 表示触发容量门禁阈值。
+退出码 `0` 表示检索与问答的延迟、错误率与降级率均达标，`2` 表示触发容量门禁阈值。
 
 ## 5. 首轮实测容量基线（2026-12-20，单 Uvicorn 进程 + 隔离 PG16 + 真实 BGE + 真实 Milvus）
 

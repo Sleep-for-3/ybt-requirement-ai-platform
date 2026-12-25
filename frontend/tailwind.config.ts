@@ -5,9 +5,23 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#16232e",
-        line: "#dfe6ee",
-        mist: "#f4f7fa",
+        ink: "#182a44",
+        muted: "#546680",
+        line: "#e0e6ef",
+        mist: "#f3f5f9",
+        brand: {
+          DEFAULT: "#2356ce",
+          50: "#edf3ff",
+          100: "#dce8ff",
+          200: "#bdd3ff",
+          300: "#91b5ff",
+          400: "#5d8fff",
+          500: "#356bf0",
+          600: "#2356ce",
+          700: "#1746b6",
+          800: "#173a91",
+          900: "#173475"
+        },
         pine: {
           DEFAULT: "#176b5f",
           50: "#eff9f6",

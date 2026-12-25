@@ -269,8 +269,15 @@ class RequirementWorkspaceProjectionService:
         return output
 
 
+from app.services.mapping.scenario_versioning import scenario_ai_draft_hash, scenario_record_version
+
+
 def _row(item) -> dict[str, Any]:
-    return {column.key: getattr(item, column.key) for column in item.__table__.columns}
+    data = {column.key: getattr(item, column.key) for column in item.__table__.columns}
+    if isinstance(item, (ScenarioBusinessMapping, ScenarioTechnicalLineage)):
+        data["record_version"] = scenario_record_version(item)
+        data["ai_draft_hash"] = scenario_ai_draft_hash(item.ai_generated_content)
+    return data
 
 
 def _preview(*values: str | None) -> str | None:

@@ -155,7 +155,24 @@ def test_malformed_judge_payload_is_explicitly_degraded(db, monkeypatch, payload
     assert result["claims_judged"] == 0
     assert result["supported_count"] == 0
     assert result["claims_unjudged"] == 1
+    # Retry policy: one bounded retry on invalid_model_response within deadline -> max 2 calls,
+    # still degraded (fail-closed) when both responses are malformed.
+    assert CALL_COUNT["value"] == 2
+    assert result["retry_count"] == 1
+
+
+def test_malformed_judge_payload_does_not_retry_when_deadline_exhausted(db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "citation_support_check", "judge", raising=False)
+    _install_gateway(monkeypatch, lambda: _VerdictService({}))
+    result = asyncio.run(
+        check_citation_support(
+            db, [_citation(1)], answer="余额以合同为准。", project_id=1, deadline_seconds=0.5
+        )
+    )
+    assert result["degraded"] is True
+    assert result["degraded_reason"] == "invalid_model_response"
     assert CALL_COUNT["value"] == 1
+    assert result["retry_count"] == 0
 
 
 def test_explicit_unknown_judgement_is_not_a_format_failure(db, monkeypatch):

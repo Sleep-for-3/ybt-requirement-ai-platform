@@ -927,6 +927,71 @@ def projection_selected_fact_refs(projection: GenerationProjectionBase) -> list[
     return [str(item) for item in (getattr(projection, "selected_fact_refs", []) or [])]
 
 
+def format_context_budget_guidance(
+    budget: Mapping[str, object] | ContextProjectionBudget | None,
+    reasons: tuple[str, ...] | list[str] = (),
+) -> dict[str, object]:
+    """Build deterministic fact/character budget summary and narrowing guidance for users."""
+    raw = budget.model_dump(mode="json") if isinstance(budget, ContextProjectionBudget) else dict(budget or {})
+    fact_limit = projection_fact_limit()
+    char_limit = int(raw.get("limit") or projection_char_limit())
+    chars_used = int(raw.get("used") or 0)
+    chars_remaining = int(raw.get("remaining") if raw.get("remaining") is not None else max(char_limit - chars_used, 0))
+    facts_available = int(raw.get("facts_available") or 0)
+    facts_included = int(raw.get("facts_included") or 0)
+    facts_omitted = int(raw.get("facts_omitted") if raw.get("facts_omitted") is not None else max(facts_available - facts_included, 0))
+    truncation_reason = raw.get("truncation_reason")
+    block_codes = [str(code) for code in reasons if code]
+    if not block_codes:
+        if truncation_reason == "prompt_limit_reached" or chars_used > char_limit:
+            block_codes.append("CONTEXT_PROMPT_LIMIT_EXCEEDED")
+        if facts_omitted > 0 or facts_available > fact_limit:
+            block_codes.append("CONTEXT_FACT_LIMIT_EXCEEDED")
+    over_budget = bool(block_codes) or (raw.get("complete") is False)
+
+    parts: list[str] = []
+    if facts_available or fact_limit:
+        fact_part = f"事实 {facts_available} 条（上限 {fact_limit} 条"
+        if facts_omitted > 0:
+            fact_part += f"，超出并省略 {facts_omitted} 条"
+        fact_part += "）"
+        parts.append(fact_part)
+    if char_limit:
+        parts.append(f"字符 {chars_used} / {char_limit}")
+    summary_text = "；".join(parts) if parts else "已应用默认上下文预算限制"
+
+    suggestions: list[str] = []
+    if "CONTEXT_FACT_LIMIT_EXCEEDED" in block_codes or facts_omitted > 0:
+        suggestions.append("缩小生成范围：按单个字段或单个业务场景分批提交，避免同时带入过多关联事实。")
+        suggestions.append("精简无关候选与重复证据，或先关闭已解决的待确认问题以减少上下文条目。")
+    if "CONTEXT_PROMPT_LIMIT_EXCEEDED" in block_codes or truncation_reason == "prompt_limit_reached":
+        suggestions.append("缩短过长的映射规则/证据摘录，或拆分为多条规则后再分别生成候选草稿。")
+    if over_budget:
+        suggestions.append("如业务场景确需更多上下文，可联系管理员按治理规范调高事实条数与字符预算上限。")
+
+    blocked_reason = (
+        f"生成被拦截（{', '.join(block_codes)}）：{summary_text}"
+        if block_codes
+        else (f"生成被拦截：{summary_text}" if over_budget else None)
+    )
+    return {
+        "facts_available": facts_available,
+        "facts_included": facts_included,
+        "facts_omitted": facts_omitted,
+        "fact_limit": fact_limit,
+        "chars_used": chars_used,
+        "char_limit": char_limit,
+        "chars_remaining": chars_remaining,
+        "complete": not over_budget,
+        "over_budget": over_budget,
+        "truncation_reason": truncation_reason,
+        "block_codes": block_codes,
+        "summary_text": summary_text,
+        "blocked_reason": blocked_reason,
+        "narrowing_suggestions": suggestions,
+    }
+
+
 def _select_facts(context: RegulatoryContext) -> tuple[list[ContextFact], int]:
     facts = [
         *context.metadata,
@@ -1115,6 +1180,7 @@ __all__ = [
     "audit_scenario_physical_coverage",
     "build_physical_source_whitelist",
     "context_projection_block_reasons",
+    "format_context_budget_guidance",
     "projection_char_limit",
     "projection_context_budget",
     "projection_fact_limit",

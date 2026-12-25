@@ -43,6 +43,7 @@ from app.services.mapping.generator_context import (
     snapshot_mart_to_ybt_generation,
     validate_generation_actor,
 )
+from app.services.task_queue.attempt import current_attempt
 
 
 async def execute_runtime_chat(*args, **kwargs):
@@ -180,7 +181,10 @@ async def generate_mart_to_ybt_draft(
     stale_error: GenerationStaleError | None = None
     governance_error: MappingGenerationNotEditable | None = None
     result: MartToYbtMapping | None = None
+    attempt = current_attempt(db)
+    completed_job_atomically = False
     with db.begin():
+        locked_job = attempt.lock_and_verify_running(db) if attempt is not None else None
         validate_generation_actor(db, actor)
         reauthorized = PermissionService(db, actor).require_project_permission(
             snapshot.project.id,
@@ -266,8 +270,13 @@ async def generate_mart_to_ybt_draft(
                     "draft_hash": stable_hash(locked_mapping.ai_generated_content or ""),
                 },
             )
+            if attempt is not None and locked_job is not None and attempt.atomic_terminal_summary is not None:
+                attempt.mark_completed_in_transaction(locked_job)
+                completed_job_atomically = True
             result = locked_mapping
 
+    if completed_job_atomically and attempt is not None:
+        attempt.terminal_committed.set()
     if governance_error is not None:
         raise governance_error
     if stale_error is not None:

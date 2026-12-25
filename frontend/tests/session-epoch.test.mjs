@@ -490,3 +490,111 @@ test("R01 旧续期只能清理自己的飞行记录，不得影响新会话的�
     restore();
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// D04：换号或退出时必须终止旧请求、取消旧轮询并丢弃晚到结果。
+// ---------------------------------------------------------------------------------------------
+
+test("D04 主动续期期间切换账号或退出：旧请求发送数为零，同账号续期只发送一次", async () => {
+  for (const action of ["stay", "change", "leave"]) {
+    const storage = memoryStorage();
+    const location = fakeLocation();
+    let releaseRefresh;
+    let markRefreshStarted;
+    const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+    const refreshStarted = new Promise((resolve) => { markRefreshStarted = resolve; });
+    const sent = [];
+
+    const fetchImpl = async (url, init = {}) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "").replace(/^\/api(?=\/|$)/, "");
+      if (path === "/auth/refresh") {
+        markRefreshStarted();
+        await refreshGate;
+        return jsonResponse(200, {
+          access_token: "A-access-refreshed",
+          refresh_token: "A-refresh-2",
+          expires_in: 180,
+        });
+      }
+      sent.push({
+        method: init.method || "GET",
+        auth: (init.headers || {}).Authorization ?? "none",
+        body: init.body ? JSON.parse(init.body) : null,
+      });
+      return jsonResponse(200, { ok: true });
+    };
+
+    const { module, restore } = await loadApiModule({ fetchImpl, location, storage });
+    try {
+      module.saveSession("A-access-expiring", "A-refresh-1", 10);
+      const pending = module.apiPost("/offline-only", { draft: "A" }).catch((err) => err);
+      await refreshStarted;
+      if (action === "change") module.saveSession("B-access", "B-refresh", 180);
+      if (action === "leave") module.clearSession();
+      releaseRefresh();
+      const outcome = await pending;
+
+      if (action === "stay") {
+        assert.deepEqual(outcome, { ok: true });
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].auth, "Bearer A-access-refreshed");
+        assert.deepEqual(sent[0].body, { draft: "A" });
+      } else {
+        assert.equal(sent.length, 0, `${action} 场景下旧请求必须被中止，不得借用新身份或无身份发送`);
+        assert.equal(outcome.errorCode, "session_changed");
+      }
+      module.clearSession();
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("D04 切号后旧请求的晚到 200 响应被丢弃，且轮询 reset 取消定时器并丢弃晚到轮询结果", async () => {
+  const storage = memoryStorage();
+  const location = fakeLocation();
+  const late200 = deferredResponse(200, { secret: "account-A-data" });
+  const { module, restore } = await loadApiModule({
+    fetchImpl: () => late200.response,
+    location,
+    storage,
+  });
+  try {
+    module.saveSession("A-access", "A-refresh", 180);
+    const pending = module.apiGet("/account-a-secret").catch((err) => err);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // 切换账号 -> 晚到的 A 的 200 响应必须被丢弃，不能作为正常数据返回。
+    module.saveSession("B-access", "B-refresh", 180);
+    late200.release();
+    const outcome = await pending;
+    assert.equal(outcome.errorCode, "session_changed");
+    module.clearSession();
+  } finally {
+    restore();
+  }
+
+  // 验证 job-polling reset 取消所有定时器并丢弃在飞轮询结果。
+  const { createJobPollingRegistry } = await import("../lib/job-polling.mjs");
+  let resolveFetch;
+  const timers = new Map();
+  let nextTimerId = 1;
+  const delivered = [];
+  const registry = createJobPollingRegistry({
+    fetchJob: () => new Promise((resolve) => { resolveFetch = resolve; }),
+    setTimer: (cb) => { const id = nextTimerId++; timers.set(id, cb); return id; },
+    clearTimer: (id) => { timers.delete(id); },
+    isHidden: () => false,
+    subscribeVisibility: () => () => {},
+    subscribeOnline: () => () => {},
+  });
+  registry.subscribe(42, (job) => delivered.push(job));
+  assert.equal(registry.size(), 1);
+  // 切换账号触发 reset
+  registry.reset();
+  assert.equal(registry.size(), 0);
+  assert.equal(timers.size, 0);
+  // 晚到的旧轮询结果必须被丢弃
+  resolveFetch({ id: 42, status: "completed" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(delivered, [], "会话切换后晚到的轮询结果不得回写");
+});

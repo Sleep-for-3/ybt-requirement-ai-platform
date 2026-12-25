@@ -1,5 +1,6 @@
 import asyncio
 from time import perf_counter
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy import func, select
@@ -249,7 +250,8 @@ def _draft_handler(db, job, model, generator, *, permission: str | None = None):
             model.scenario_id == int(job.payload_summary_json["scenario_id"])
         )
     rows = list(db.scalars(statement).all())
-    success = failed = blocked = 0
+    success = failed = blocked = cancelled = 0
+    blocked_guidance: dict[str, Any] | None = None
     permission = permission or (
         "business.edit"
         if model is ScenarioBusinessMapping
@@ -300,13 +302,24 @@ def _draft_handler(db, job, model, generator, *, permission: str | None = None):
             "total_count": len(rows),
         }
 
-    for row in rows:
+    for idx, row in enumerate(rows):
         row_id = row.id
         prior = prior_items.get(str(row_id))
         if prior is not None and prior.status == "completed":
             success += 1
             continue
         if _job_cancelled(db, job):
+            for remaining in rows[idx:]:
+                _record_draft_job_item(
+                    db,
+                    job.id,
+                    str(remaining.id),
+                    status="cancelled",
+                    mapping_id=remaining.id,
+                    reason_code="job_cancelled",
+                )
+                cancelled += 1
+            db.commit()
             break
         try:
             asyncio.run(generator(
@@ -331,6 +344,17 @@ def _draft_handler(db, job, model, generator, *, permission: str | None = None):
             reason_code = _queued_generation_block_code(exc)
             item_status = "blocked" if reason_code is not None else "failed"
             reason_code = reason_code or "generation_failed"
+            extra_summary: dict[str, Any] | None = None
+            if isinstance(exc, GenerationBlockedError):
+                from app.services.mapping.context_adapters import format_context_budget_guidance
+
+                guidance = format_context_budget_guidance(exc.context_budget, exc.reasons)
+                if blocked_guidance is None:
+                    blocked_guidance = guidance
+                extra_summary = {
+                    "blocked_reason": guidance["blocked_reason"],
+                    "context_budget": guidance,
+                }
             if item_status == "blocked":
                 blocked += 1
             else:
@@ -342,25 +366,32 @@ def _draft_handler(db, job, model, generator, *, permission: str | None = None):
                 status=item_status,
                 mapping_id=row_id,
                 reason_code=reason_code,
+                extra_summary=extra_summary,
             )
             db.commit()
     notify_user(
         db,
         job.created_by,
         "batch_generation_completed",
-        "批量草稿生成完成",
-        f"成功 {success}，阻断 {blocked}，失败 {failed}",
+        "批量草稿生成已拦截" if blocked and not success and not failed else "批量草稿生成完成",
+        f"成功 {success}，阻断 {blocked}，失败 {failed}" + (f"，取消 {cancelled}" if cancelled else ""),
         project_id=job.project_id,
         resource_type="background_job",
         resource_id=job.id,
     )
     db.commit()
-    return {
+    summary: dict[str, Any] = {
         "success_count": success,
         "failed_count": failed,
         "blocked_count": blocked,
         "total_count": len(rows),
     }
+    if cancelled:
+        summary["cancelled_count"] = cancelled
+    if blocked_guidance is not None:
+        summary["blocked_reason"] = blocked_guidance["blocked_reason"]
+        summary["context_budget"] = blocked_guidance
+    return summary
 
 
 def _queued_generation_block_code(exc: Exception) -> str | None:
@@ -386,6 +417,7 @@ def _record_draft_job_item(
     status: str,
     mapping_id: int,
     reason_code: str | None = None,
+    extra_summary: dict[str, Any] | None = None,
 ) -> None:
     item = db.scalar(select(BackgroundJobItem).where(
         BackgroundJobItem.background_job_id == job_id,
@@ -398,9 +430,11 @@ def _record_draft_job_item(
             result_summary_json={},
         )
         db.add(item)
-    result = {"mapping_id": mapping_id}
+    result: dict[str, Any] = {"mapping_id": mapping_id}
     if reason_code is not None:
         result["reason_code"] = reason_code
+    if extra_summary:
+        result.update(extra_summary)
     item.status = status
     item.result_summary_json = result
     item.error_message = reason_code

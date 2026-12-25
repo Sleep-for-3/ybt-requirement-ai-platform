@@ -12,6 +12,7 @@ _NON_CODE_RE = re.compile(
     r"|(?<!\d)\d{4}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?"
     r"(?:[T \t]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
     r"|(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?!\d)"
+    r"|(?<!\d)\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)"
     r"|\d+\.\d+(?:\.\d+)*|\[[0-9]+\]|【[0-9]+】",
     re.I,
 )
@@ -51,7 +52,7 @@ def extract_code_values(text: str, *, affirmative_only: bool = False,
             if (affirmative_only and is_negative) or (prohibited_only and not is_negative):
                 continue
             suffix = clause[match.end():]
-            if re.match(r"\s*(?:/\d+\s*)?(?:位|字节|字符|年|月|日|岁|元|万元|亿元|%|％)", suffix):
+            if re.match(r"\s*(?:/\d+\s*)?(?:位|字节|字符|年|月|日|岁|元|万元|亿元|分|笔|条|件|个|小时|天|基点|%|％)", suffix):
                 continue
             values.add(match.group())
     return values

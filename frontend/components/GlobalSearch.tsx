@@ -86,8 +86,8 @@ function ProjectAssetSearch({ projectId }: { projectId: number | null }) {
   for (const item of visible) groups.set(item.category, [...(groups.get(item.category) ?? []), item]);
 
   return <>
-    <button aria-label={TITLE} className="flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-slate-50 text-xs text-slate-600 hover:bg-white md:w-auto md:px-3" disabled={!projectId} onClick={() => setOpen(true)} type="button">
-      <Search size={15} /><span className="hidden md:inline">{TITLE}</span>
+    <button aria-label={TITLE} className="flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-[7px] border border-[#d5deeb] bg-[#f9fbfe] text-xs text-muted transition hover:border-[#b3c7ec] hover:bg-brand-50 hover:text-brand-700 xl:w-auto xl:px-2.5" disabled={!projectId} onClick={() => setOpen(true)} title={`${TITLE} (Ctrl+K)`} type="button">
+      <Search size={14} /><span className="hidden xl:inline">搜索</span>
     </button>
     <ModalDialog initialFocusRef={input} onClose={close} open={open} title={TITLE}>
       <div onKeyDown={event => {

@@ -49,6 +49,30 @@ JOB_LEASE_SECONDS = 900
 CLAIMABLE_STATUSES = ("queued", "partially_completed")
 
 
+def resolve_terminal_job_status(result: dict[str, Any]) -> tuple[str, str | None]:
+    """Classify terminal job status honestly across success, failure, block, and cancellation."""
+    failed = int(result.get("failed_count", 0) or 0)
+    succeeded = int(result.get("success_count", 0) or 0)
+    blocked = int(result.get("blocked_count", 0) or 0)
+    cancelled = int(result.get("cancelled_count", 0) or 0)
+
+    if blocked > 0 and succeeded == 0 and failed == 0 and cancelled == 0:
+        reason = str(
+            result.get("blocked_reason")
+            or result.get("error")
+            or "所有任务项均被拦截，未生成新的候选结果"
+        )[:2000]
+        return "blocked", reason
+    if cancelled > 0 and succeeded == 0 and failed == 0 and blocked == 0:
+        return "cancelled", None
+    if succeeded > 0 and (failed > 0 or blocked > 0 or cancelled > 0):
+        return "partially_completed", None
+    if failed > 0 and succeeded == 0:
+        reason = str(result.get("error") or result.get("blocked_reason") or "All items failed")[:2000]
+        return "failed", reason
+    return "completed", None
+
+
 def _lease_owner() -> str:
     # BF02/N02: ``hostname:pid`` alone is shared by every attempt inside one process, so a stale
     # attempt that outlived its lease could pass the terminal fence of its successor (a retry or a
@@ -230,17 +254,29 @@ class InlineTaskQueue:
         return db.get(BackgroundJob, job_id)
 
     def cancel(self, db: Session, job: BackgroundJob) -> BackgroundJob:
-        if job.status not in {"queued", "running"}:
-            raise ValueError("Only queued or running jobs can be cancelled")
-        job.status = "cancelled"
-        job.finished_at = datetime.now(UTC)
+        cancelled = db.execute(
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.id == job.id,
+                BackgroundJob.status.in_(("queued", "running")),
+            )
+            .values(
+                status="cancelled",
+                finished_at=datetime.now(UTC),
+                lease_owner=None,
+                lease_expires_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        ).rowcount
         db.commit()
         db.refresh(job)
+        if cancelled != 1:
+            raise ValueError(f"任务已处于终态（{job.status}），无法取消")
         return job
 
     def retry(self, db: Session, job: BackgroundJob) -> BackgroundJob:
-        if job.status not in {"failed", "partially_completed", "cancelled"}:
-            raise ValueError("Only failed, partially completed or cancelled jobs can be retried")
+        if job.status not in {"failed", "partially_completed", "cancelled", "blocked"}:
+            raise ValueError("Only failed, blocked, partially completed or cancelled jobs can be retried")
         if job.retry_count >= job.max_retries:
             raise ValueError("Maximum retry count reached")
         job.retry_count += 1
@@ -370,8 +406,15 @@ class InlineTaskQueue:
         # 而不是等 handler 返回之后才检查（那时领域写入已经落库）。
         authority = AttemptAuthority(job_id=job.id, owner=owner, lost=lease_lost)
         bind_attempt(db, authority)
+        next_status: str = "failed"
+        next_progress: int = 100
+        next_summary: dict[str, Any] = dict(job.result_summary_json or {})
+        next_error: str | None = None
         try:
             result = handler(db, job)
+            if authority.terminal_committed.is_set():
+                db.refresh(job)
+                return job
             db.refresh(job)
             if lease_lost.is_set():
                 # A newer owner took over; report its state instead of pretending this attempt ran.
@@ -379,53 +422,58 @@ class InlineTaskQueue:
                 db.refresh(job)
                 return job
             if job.status == "cancelled":
-                job.result_summary_json = redact_summary(result)
-                job.progress = min(job.progress, 99)
-                db.commit()
+                # D02: once cancelled, never overwrite summary or status from a late-returning attempt.
+                db.rollback()
                 db.refresh(job)
                 return job
-            failed = int(result.get("failed_count", 0))
-            succeeded = int(result.get("success_count", 0))
-            job.status = "partially_completed" if failed and succeeded else "failed" if failed else "completed"
-            job.progress = 100
-            job.result_summary_json = redact_summary(result)
-            job.error_message = None if job.status != "failed" else str(result.get("error", "All items failed"))[:2000]
+            next_status, next_error = resolve_terminal_job_status(result)
+            next_progress = 100
+            next_summary = redact_summary(result)
         except AttemptLeaseLost:
-            # R02: 本尝试在领域提交前已失租。领域写入已在栅栏处回滚、外部对象也已清理，
-            # 因此不能写 failed（那会与接管者的结果矛盾），而是如实上报接管者的状态。
+            # R02/D02: 本尝试在领域提交前已失租或被取消。领域写入已在栅栏处回滚，
+            # 因此不能写 failed 或覆盖 summary，而是如实上报当前状态。
             db.rollback()
             db.refresh(job)
             return job
         except Exception as exc:  # worker boundary records failure instead of leaking it through HTTP
             db.rollback()
             job = db.get(BackgroundJob, job.id)
-            job.status = "failed"
-            job.error_message = str(exc)[:2000]
-            job.progress = 100
+            if job is None or job.status != "running" or job.lease_owner != owner:
+                if job is not None:
+                    db.refresh(job)
+                return job
+            next_status = "failed"
+            next_error = str(exc)[:2000]
+            next_progress = 100
+            next_summary = dict(job.result_summary_json or {})
         finally:
             stop_heartbeat.set()
             # R02: 解绑，避免后续同 Session 的调用误用已结束的尝试身份。
             release_attempt(db)
-        # Fencing (B07/W10): only the runner that still holds the lease may record the terminal
-        # state. A long run whose lease expired can already have been taken over by another worker;
-        # that newer owner's state must not be overwritten by this stale runner, and the stale
-        # runner must not clear the new owner's lease. The guarded UPDATE keeps the normal path
-        # byte-for-byte identical while making the takeover safe.
+        # Fencing (B07/W10/D02): only the runner that still holds the lease AND whose job is
+        # still ``running`` may record the terminal state. Use local variables rather than mutating
+        # the ORM instance before the UPDATE so SQLAlchemy autoflush never flushes the new status
+        # prior to evaluating ``BackgroundJob.status == "running"``.
         fenced = db.execute(
             update(BackgroundJob)
-            .where(BackgroundJob.id == job.id, BackgroundJob.lease_owner == owner)
+            .where(
+                BackgroundJob.id == job.id,
+                BackgroundJob.lease_owner == owner,
+                BackgroundJob.status == "running",
+            )
             .values(
-                status=job.status,
-                progress=job.progress,
-                result_summary_json=job.result_summary_json,
-                error_message=job.error_message,
+                status=next_status,
+                progress=next_progress,
+                result_summary_json=next_summary,
+                error_message=next_error,
                 finished_at=datetime.now(UTC),
                 lease_owner=None,
                 lease_expires_at=None,
             )
+            .execution_options(synchronize_session=False)
         ).rowcount == 1
         if not fenced:
-            # Lost the lease to a newer owner: report its state instead of overwriting it.
+            # Lost the lease or cancelled before terminal write: report committed state.
             db.rollback()
         db.commit()
         db.refresh(job)

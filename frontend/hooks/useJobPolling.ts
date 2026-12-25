@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { apiGet, BackgroundJobSummary } from "@/lib/api";
+import { apiGet, BackgroundJobSummary, onSessionChange } from "@/lib/api";
 import { createJobPollingRegistry } from "@/lib/job-polling.mjs";
 
 const pollingRegistry = createJobPollingRegistry({
@@ -12,6 +12,11 @@ const pollingRegistry = createJobPollingRegistry({
     // R08: 错误状态由 registry **按 job** 保存（errorFor），这里不再写模块级全局变量，
     // 也不再把提示串到无关 job 上。
   }
+});
+
+// D04: 会话切换、退出或跨标签页登出时自动中止旧轮询并丢弃晚到结果。
+onSessionChange(() => {
+  pollingRegistry.reset();
 });
 
 // R08: 退出/切换账号时清空全部轮询状态（含各 job 的错误提示与最后成功时间）。
@@ -42,7 +47,7 @@ export function useJobPolling(jobId: number | null | undefined, options: Options
     if (!jobId || options.enabled === false) return;
     return pollingRegistry.subscribe(jobId, (next: BackgroundJobSummary) => {
       setJob(next);
-      if (["completed", "failed", "partially_completed", "cancelled", "timed_out"].includes(next.status)) {
+      if (["completed", "failed", "blocked", "partially_completed", "cancelled", "timed_out"].includes(next.status)) {
         void terminalRef.current?.(next);
       }
     });

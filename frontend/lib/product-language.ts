@@ -11,6 +11,8 @@ const STATUS_LABELS: Record<string, string> = {
   claimed: "已领取",
   answered: "已回答",
   accepted: "已采纳",
+  adopted: "已采用",
+  human_rejected: "人工核对不通过",
   closed: "已关闭",
   draft: "草稿",
   ai_suggested: "候选建议",
@@ -25,7 +27,7 @@ const STATUS_LABELS: Record<string, string> = {
   failed: "失败",
   rejected: "已驳回",
   error: "错误",
-  blocked: "已阻断",
+  blocked: "已拦截",
   cancelled: "已取消",
   partially_completed: "部分完成",
   timed_out: "已超时",
@@ -890,4 +892,26 @@ export function trustGradeLabel(value?: string | null): string {
       D: "不足"
     } as Record<string, string>
   )[value] || "可信性待评估";
+}
+
+const REASON_CODE_LABELS: Record<string, string> = {
+  CONTEXT_FACT_LIMIT_EXCEEDED: "上下文事实条数超出预算上限",
+  CONTEXT_PROMPT_LIMIT_EXCEEDED: "上下文字符数超出预算上限",
+  CONTEXT_INCOMPLETE: "上下文证据不完整",
+  PHYSICAL_SOURCE_EVIDENCE_MISSING: "缺少物理来源表/字段目录或血缘证据",
+  queued_actor_invalid: "任务提交人账号状态异常或已失效",
+  generation_readiness_blocked: "不满足生成前置就绪条件（已被拦截）",
+  generation_stale: "关联数据在执行前已发生变化，请刷新后重试",
+  generation_permission_denied: "当前账号缺少生成权限",
+  generation_governance_blocked: "已有人工内容或审核状态保护，禁止覆盖",
+  generation_failed: "草稿生成执行失败",
+  queued_scope_failed: "任务范围校验失败",
+  job_cancelled: "任务已取消，该项未执行"
+};
+
+/** 将后端遗留英文原因码统一映射为业务中文说明，避免向一线用户暴露原始英文码。 */
+export function reasonCodeLabel(value?: string | null): string {
+  if (!value) return "待确认原因";
+  const trimmed = String(value).trim();
+  return REASON_CODE_LABELS[trimmed] || trimmed;
 }

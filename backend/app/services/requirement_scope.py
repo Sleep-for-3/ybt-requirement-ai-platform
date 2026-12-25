@@ -1,6 +1,7 @@
 """Project-scoped requirements, deterministic gaps, and frozen exports."""
 from datetime import date
 from io import BytesIO
+from typing import Any
 import copy
 import hashlib
 import json
@@ -268,6 +269,567 @@ def document_content(db, row):
     content = _with_mapping_source_names(content)
     content = _with_readable_lineage(content)
     return _with_scenario_groups(db, _with_table_meta(db, content))
+
+
+def batch_document_contents(db, project_id: int, requirements: list[Any]) -> dict[int, dict]:
+    """Batch-load document_content() for many requirements in one project with O(1) SQL queries.
+
+    Produces byte-for-byte equivalent JSON and content_digest/caliber_digest to calling
+    ``document_content(db, row)`` per requirement, while eliminating N+1 queries across shared
+    project tables, fields, scenarios, mappings, evidence, revisions, and questions.
+    """
+    if not requirements:
+        return {}
+
+    from collections import defaultdict
+    from app.models import (
+        MappingEvidenceReference,
+        MartField,
+        PendingQuestion,
+        RequirementRevision,
+        SourceToMartMapping,
+    )
+    from app.services.requirement_gaps import field_gaps
+    from app.services.requirement_revisions import revision_document
+    from app.services.requirement_workspace_projection import _question_summary, _row
+
+    # 1. Preload revisions for requirements with content_version > 0
+    rev_req_ids = [row.id for row in requirements if row.content_version]
+    revisions_by_key: dict[tuple[int, int], Any] = {}
+    if rev_req_ids:
+        for rev in db.scalars(
+            select(RequirementRevision).where(
+                RequirementRevision.project_id == project_id,
+                RequirementRevision.requirement_id.in_(rev_req_ids),
+            )
+        ):
+            revisions_by_key[(int(rev.requirement_id), int(rev.content_version))] = rev
+
+    # Collect IDs needed across all live requirements
+    live_rows = [row for row in requirements if not row.content_version]
+    live_doc_ids: set[int] = set()
+    live_source_table_ids: set[int] = set()
+    live_mart_table_ids_scope: set[int] = set()
+    live_table_ids: set[int] = set()
+    all_field_ids: set[int] = set()
+    for row in live_rows:
+        scope = row.scope_json or {}
+        live_doc_ids.update(scope.get("document_ids") or [])
+        live_source_table_ids.update(scope.get("source_table_ids") or [])
+        live_mart_table_ids_scope.update(scope.get("mart_table_ids") or [])
+        if scope.get("target_table_id"):
+            live_table_ids.add(int(scope["target_table_id"]))
+        for fid in scope.get("field_ids") or []:
+            if isinstance(fid, int):
+                all_field_ids.add(fid)
+
+    # Also build base revision docs first so we know every field_id & table_id needed for enrichments
+    base_contents: dict[int, dict] = {}
+    all_table_ids: set[int] = set(live_table_ids)
+    for row in requirements:
+        if not row.content_version:
+            continue
+        rev = revisions_by_key.get((int(row.id), int(row.content_version)))
+        if rev is None:
+            raise HTTPException(404, "需求内容版本不存在或不可见")
+        if content_digest(rev.content_json) != rev.content_hash:
+            raise HTTPException(409, "内容版本完整性检查失败")
+        doc = revision_document(rev)
+        base_contents[row.id] = doc
+        t_id = (doc.get("target_table") or {}).get("id")
+        if t_id:
+            all_table_ids.add(int(t_id))
+        for rec in doc.get("fields") or []:
+            fid = (rec.get("field") or {}).get("id")
+            if isinstance(fid, int):
+                all_field_ids.add(fid)
+
+    # 2. Project-level TargetTables & ProductScenarios (2 queries total)
+    project_tables = list(
+        db.scalars(select(TargetTable).where(TargetTable.project_id == project_id).order_by(TargetTable.id))
+    )
+    tables_by_id = {t.id: t for t in project_tables}
+    table_dicts_by_id = {t.id: _row(t) for t in project_tables}
+
+    project_scenarios = list(
+        db.scalars(
+            select(ProductScenario)
+            .where(ProductScenario.project_id == project_id)
+            .order_by(ProductScenario.sort_order, ProductScenario.id)
+        )
+    )
+    scenarios_by_id = {s.id: s for s in project_scenarios}
+    enabled_scenarios = [s for s in project_scenarios if s.enabled]
+    enabled_scenario_dicts_by_id = {s.id: _row(s) for s in enabled_scenarios}
+
+    # 3. TargetFields for all referenced tables / fields (1 query total)
+    fields_by_id: dict[int, Any] = {}
+    field_dicts_by_id: dict[int, dict] = {}
+    fields_by_table: dict[int, list[Any]] = defaultdict(list)
+    if live_table_ids or all_field_ids:
+        from sqlalchemy import or_
+
+        conds = []
+        if live_table_ids:
+            conds.append(TargetField.target_table_id.in_(live_table_ids))
+        if all_field_ids:
+            conds.append(TargetField.id.in_(all_field_ids))
+        for f in db.scalars(
+            select(TargetField)
+            .where(TargetField.project_id == project_id, or_(*conds))
+            .order_by(TargetField.id)
+        ):
+            fields_by_id[f.id] = f
+            field_dicts_by_id[f.id] = _row(f)
+            fields_by_table[f.target_table_id].append(f)
+            all_field_ids.add(f.id)
+
+    # 4. Shared mappings across all referenced fields (3 queries total)
+    business_by_field: dict[int, list[Any]] = defaultdict(list)
+    business_by_field_scenario: dict[tuple[int, int], Any] = {}
+    lineage_by_field: dict[int, list[Any]] = defaultdict(list)
+    lineage_by_field_scenario: dict[tuple[int, int], Any] = {}
+    mart_by_field: dict[int, list[Any]] = defaultdict(list)
+    if all_field_ids:
+        for b in db.scalars(
+            select(ScenarioBusinessMapping)
+            .where(
+                ScenarioBusinessMapping.project_id == project_id,
+                ScenarioBusinessMapping.target_field_id.in_(all_field_ids),
+            )
+            .order_by(ScenarioBusinessMapping.id)
+        ):
+            business_by_field[b.target_field_id].append(b)
+            business_by_field_scenario.setdefault((b.target_field_id, b.scenario_id), b)
+        for l_row in db.scalars(
+            select(ScenarioTechnicalLineage)
+            .where(
+                ScenarioTechnicalLineage.project_id == project_id,
+                ScenarioTechnicalLineage.target_field_id.in_(all_field_ids),
+            )
+            .order_by(ScenarioTechnicalLineage.id)
+        ):
+            lineage_by_field[l_row.target_field_id].append(l_row)
+            lineage_by_field_scenario.setdefault((l_row.target_field_id, l_row.scenario_id), l_row)
+        for m in db.scalars(
+            select(MartToYbtMapping)
+            .where(
+                MartToYbtMapping.project_id == project_id,
+                MartToYbtMapping.target_field_id.in_(all_field_ids),
+            )
+            .order_by(MartToYbtMapping.id)
+        ):
+            mart_by_field[m.target_field_id].append(m)
+
+    # 5. Live-only shared tables (SourceToMartMapping, MartField, MartTable, Evidence, PendingQuestion, Resources)
+    all_mart_field_ids = {
+        m.mart_field_id
+        for rows in mart_by_field.values()
+        for m in rows
+        if m.mart_field_id
+    }
+    source_by_mart_field: dict[int, list[Any]] = defaultdict(list)
+    mart_fields_by_id: dict[int, Any] = {}
+    mart_tables_by_id: dict[int, Any] = {}
+    evidence_by_pair: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    questions_by_table: dict[int, list[Any]] = defaultdict(list)
+    visible_docs: dict[int, Any] = {}
+    visible_source_tables: dict[int, Any] = {}
+    visible_mart_tables_scope: dict[int, Any] = {}
+
+    if live_rows:
+        if all_mart_field_ids:
+            for s in db.scalars(
+                select(SourceToMartMapping)
+                .where(
+                    SourceToMartMapping.project_id == project_id,
+                    SourceToMartMapping.mart_field_id.in_(all_mart_field_ids),
+                )
+                .order_by(SourceToMartMapping.id)
+            ):
+                source_by_mart_field[s.mart_field_id].append(s)
+            for mf in db.scalars(
+                select(MartField)
+                .where(MartField.project_id == project_id, MartField.id.in_(all_mart_field_ids))
+                .order_by(MartField.id)
+            ):
+                mart_fields_by_id[mf.id] = mf
+
+        needed_mart_table_ids = {mf.mart_table_id for mf in mart_fields_by_id.values()} | live_mart_table_ids_scope
+        if needed_mart_table_ids:
+            for mt in db.scalars(
+                select(MartTable)
+                .where(MartTable.project_id == project_id, MartTable.id.in_(needed_mart_table_ids))
+                .order_by(MartTable.id)
+            ):
+                mart_tables_by_id[mt.id] = mt
+                if mt.id in live_mart_table_ids_scope:
+                    visible_mart_tables_scope[mt.id] = mt
+
+        if live_doc_ids:
+            for item in db.execute(
+                select(
+                    KnowledgeDocument.id,
+                    KnowledgeDocument.file_name.label("name"),
+                    KnowledgeDocument.file_name.label("code"),
+                ).where(
+                    KnowledgeDocument.project_id == project_id,
+                    KnowledgeDocument.id.in_(live_doc_ids),
+                    KnowledgeDocument.document_status != "archived",
+                )
+            ):
+                visible_docs[item.id] = item
+        if live_source_table_ids:
+            for item in db.execute(
+                select(
+                    SourceTable.id,
+                    SourceTable.table_name.label("name"),
+                    SourceTable.table_code.label("code"),
+                ).where(
+                    SourceTable.project_id == project_id,
+                    SourceTable.id.in_(live_source_table_ids),
+                )
+            ):
+                visible_source_tables[item.id] = item
+
+        # Collect all evidence pairs referenced by live rows
+        all_pairs: set[tuple[str, int]] = set()
+        for rows in business_by_field.values():
+            for b in rows:
+                all_pairs.add(("scenario_business", b.id))
+        for rows in lineage_by_field.values():
+            for l_row in rows:
+                all_pairs.add(("scenario_technical", l_row.id))
+        for rows in mart_by_field.values():
+            for m in rows:
+                all_pairs.add(("mart_to_ybt", m.id))
+        for rows in source_by_mart_field.values():
+            for s in rows:
+                all_pairs.add(("source_to_mart", s.id))
+        if all_pairs:
+            mtypes = {pair[0] for pair in all_pairs}
+            mids = {pair[1] for pair in all_pairs}
+            for ev in db.scalars(
+                select(MappingEvidenceReference)
+                .where(
+                    MappingEvidenceReference.project_id == project_id,
+                    MappingEvidenceReference.mapping_type.in_(mtypes),
+                    MappingEvidenceReference.mapping_id.in_(mids),
+                )
+                .order_by(MappingEvidenceReference.id)
+            ):
+                key = (ev.mapping_type, ev.mapping_id)
+                if key in all_pairs:
+                    evidence_by_pair[key].append(_row(ev))
+
+        if live_table_ids:
+            for q in db.scalars(
+                select(PendingQuestion)
+                .where(
+                    PendingQuestion.project_id == project_id,
+                    PendingQuestion.target_table_id.in_(live_table_ids),
+                )
+                .order_by(PendingQuestion.id.desc())
+            ):
+                if q.target_table_id is not None:
+                    questions_by_table[q.target_table_id].append(q)
+
+    # Pre-serialize reusable row dicts for live rows
+    business_row_cache: dict[int, dict] = {}
+    lineage_row_cache: dict[int, dict] = {}
+    mart_row_cache: dict[int, dict] = {}
+    source_row_cache: dict[int, dict] = {}
+    mart_field_row_cache: dict[int, dict] = {mf_id: _row(mf) for mf_id, mf in mart_fields_by_id.items()}
+    mart_table_row_cache: dict[int, dict] = {mt_id: _row(mt) for mt_id, mt in mart_tables_by_id.items()}
+
+    def _cached_row(cache: dict[int, dict], obj: Any) -> dict:
+        existing = cache.get(obj.id)
+        if existing is None:
+            existing = _row(obj)
+            cache[obj.id] = existing
+        return existing
+
+    # Precompute live mart_mappings dicts for _with_live_mart_mappings
+    live_mart_enrichment: dict[int, list[dict]] = {}
+    for fid, mrows in mart_by_field.items():
+        live_mart_enrichment[fid] = [
+            {
+                "id": row.id,
+                "project_id": row.project_id,
+                "target_field_id": row.target_field_id,
+                "mart_field_id": row.mart_field_id,
+                "mapping_name": row.mapping_name,
+                "mapping_status": row.mapping_status,
+                "mart_table_summary": row.mart_table_summary,
+                "mart_field_summary": row.mart_field_summary,
+                "business_rule": row.business_rule,
+                "filter_condition": row.filter_condition,
+                "join_condition": row.join_condition,
+                "code_mapping_rule": row.code_mapping_rule,
+                "null_handling_rule": row.null_handling_rule,
+                "reporting_condition": row.reporting_condition,
+                "validation_rule": row.validation_rule,
+                "open_questions": row.open_questions,
+                "final_content": row.final_content,
+                "confidence_level": row.confidence_level,
+            }
+            for row in mrows
+        ]
+
+    # Cache immutable field records + gaps per (field_id, scenario_id) for live requirements
+    live_field_record_cache: dict[tuple[int, int | None], tuple[dict, list[dict]]] = {}
+
+    def _live_field_record(field_id: int, scenario_id: int | None) -> tuple[dict, list[dict]]:
+        key = (field_id, scenario_id)
+        cached = live_field_record_cache.get(key)
+        if cached is not None:
+            return cached
+        field_obj = fields_by_id.get(field_id)
+        if field_obj is None:
+            raise LookupError("Target field not found")
+        scenario_obj = (
+            scenarios_by_id.get(scenario_id)
+            if scenario_id is not None
+            else (enabled_scenarios[0] if enabled_scenarios else None)
+        )
+        if scenario_id is not None and scenario_obj is None:
+            raise LookupError("场景不属于当前项目")
+        b_obj = business_by_field_scenario.get((field_id, scenario_obj.id)) if scenario_obj else None
+        l_obj = lineage_by_field_scenario.get((field_id, scenario_obj.id)) if scenario_obj else None
+        m_objs = mart_by_field.get(field_id, [])
+        mf_ids = {m.mart_field_id for m in m_objs if m.mart_field_id}
+        sources_dict: dict[str, list[dict]] = {}
+        for mf_id in sorted(mf_ids):
+            s_rows = source_by_mart_field.get(mf_id)
+            if s_rows:
+                sources_dict[str(mf_id)] = [_cached_row(source_row_cache, s) for s in s_rows]
+
+        pairs: set[tuple[str, int]] = set()
+        if b_obj is not None:
+            pairs.add(("scenario_business", b_obj.id))
+        if l_obj is not None:
+            pairs.add(("scenario_technical", l_obj.id))
+        for m in m_objs:
+            pairs.add(("mart_to_ybt", m.id))
+        for mf_id in mf_ids:
+            for s in source_by_mart_field.get(mf_id, []):
+                pairs.add(("source_to_mart", s.id))
+        ev_items: list[dict] = []
+        for pair in pairs:
+            ev_items.extend(evidence_by_pair.get(pair, ()))
+        ev_items.sort(key=lambda item: item["id"])
+
+        record = {
+            "field": field_dicts_by_id[field_id],
+            "business": _cached_row(business_row_cache, b_obj) if b_obj else None,
+            "lineage": _cached_row(lineage_row_cache, l_obj) if l_obj else None,
+            "mart_mappings": [_cached_row(mart_row_cache, m) for m in m_objs],
+            "source_mappings": sources_dict,
+            "evidence": ev_items,
+        }
+        computed_gaps = field_gaps(record)
+        live_field_record_cache[key] = (record, computed_gaps)
+        return record, computed_gaps
+
+    # Cache per-(table_id, scenario_id) projection parts
+    table_projection_cache: dict[tuple[int, int | None], dict] = {}
+
+    def _table_projection(table_id: int, scenario_id: int | None) -> dict:
+        key = (table_id, scenario_id)
+        cached = table_projection_cache.get(key)
+        if cached is not None:
+            return cached
+        if table_id not in tables_by_id:
+            raise LookupError("目标表不属于当前项目")
+        if scenario_id is not None and scenario_id not in enabled_scenario_dicts_by_id:
+            raise LookupError("场景不属于当前项目")
+        selected_scenario_id = scenario_id if scenario_id is not None else (enabled_scenarios[0].id if enabled_scenarios else None)
+        table_fids = [f.id for f in fields_by_table.get(table_id, [])]
+        table_mf_ids = sorted(
+            {
+                m.mart_field_id
+                for fid in table_fids
+                for m in mart_by_field.get(fid, [])
+                if m.mart_field_id
+            }
+        )
+        m_fields = [mart_field_row_cache[mf_id] for mf_id in table_mf_ids if mf_id in mart_field_row_cache]
+        mt_ids = sorted({mart_fields_by_id[mf_id].mart_table_id for mf_id in table_mf_ids if mf_id in mart_fields_by_id})
+        m_tables = [mart_table_row_cache[mt_id] for mt_id in mt_ids if mt_id in mart_table_row_cache]
+        qs = [
+            _question_summary(q)
+            for q in questions_by_table.get(table_id, [])
+            if (
+                q.scenario_id is None
+                or (selected_scenario_id is not None and q.scenario_id == selected_scenario_id)
+            )
+        ][:20]
+        cached = {
+            "target_table": table_dicts_by_id.get(table_id),
+            "scenario": enabled_scenario_dicts_by_id.get(selected_scenario_id) if selected_scenario_id else None,
+            "mart_tables": m_tables,
+            "mart_fields": m_fields,
+            "question_summaries": qs,
+        }
+        table_projection_cache[key] = cached
+        return cached
+
+    # Assemble live contents
+    for row in live_rows:
+        scope = row.scope_json
+        fields_out: list[dict] = []
+        gaps_out: list[dict] = []
+        resources_out: list[dict] = []
+        for key, label, lookup in (
+            ("document_ids", "知识资料", visible_docs),
+            ("source_table_ids", "来源表", visible_source_tables),
+            ("mart_table_ids", "集市表", visible_mart_tables_scope),
+        ):
+            ids = list(dict.fromkeys(scope.get(key, [])))
+            for resource_id in ids:
+                item = lookup.get(resource_id)
+                if item is not None:
+                    r_name = getattr(item, "table_name", None) if key == "mart_table_ids" else item.name
+                    r_code = getattr(item, "table_code", None) if key == "mart_table_ids" else item.code
+                else:
+                    r_name = "已失效或不可用的选择"
+                    r_code = ""
+                resources_out.append({
+                    "kind": label,
+                    "id": resource_id,
+                    "name": r_name,
+                    "code": r_code,
+                    "status": "selected" if item else "unavailable",
+                })
+                if item is None:
+                    gaps_out.append({
+                        "id": f"scope:{key}:{resource_id}",
+                        "field_id": None,
+                        "origin": "analysis",
+                        "status": "open",
+                        "message": f"所选{label}已失效或不可用，请重新选择并核对依据",
+                    })
+        proj = _table_projection(scope["target_table_id"], scope["scenario_id"])
+        for field_id in dict.fromkeys(scope["field_ids"]):
+            rec_template, rec_gaps = _live_field_record(field_id, scope["scenario_id"])
+            fields_out.append(copy.deepcopy(rec_template))
+            gaps_out.extend(copy.deepcopy(rec_gaps))
+        for question in proj["question_summaries"]:
+            if question.get("target_field_id") in scope["field_ids"] or (
+                not question.get("target_field_id") and question.get("target_table_id") == scope["target_table_id"]
+            ):
+                resolved = question.get("question_status") in {"resolved", "closed", "rejected"}
+                if not resolved or not (question.get("resolution_text") or "").strip():
+                    gaps_out.append({
+                        "id": f"manual:{question['id']}",
+                        "field_id": question.get("target_field_id"),
+                        "origin": "manual",
+                        "status": question.get("question_status"),
+                        "message": ("问题已标记处理，但缺少解决依据：" if resolved else "")
+                        + (question.get("question_text") or question.get("question_title") or "人工待确认问题"),
+                    })
+        approved = bool(fields_out) and all(
+            (f.get("business") or {}).get("business_confirm_status") in {"confirmed", "approved"}
+            and (f.get("lineage") or {}).get("tech_confirm_status") in {"confirmed", "approved"}
+            and bool(f.get("mart_mappings"))
+            and all(m.get("mapping_status") in {"confirmed", "approved"} for m in f["mart_mappings"])
+            and all(
+                bool(f.get("source_mappings", {}).get(str(m.get("mart_field_id"))))
+                and all(
+                    s.get("mapping_status") in {"confirmed", "approved"}
+                    for s in f["source_mappings"][str(m.get("mart_field_id"))]
+                )
+                for m in f["mart_mappings"]
+            )
+            for f in fields_out
+        )
+        base_contents[row.id] = {
+            "requirement": requirement_dict(row),
+            "fields": fields_out,
+            "gaps": gaps_out,
+            "resources": resources_out,
+            "target_table": copy.deepcopy(proj["target_table"]),
+            "scenario": copy.deepcopy(proj["scenario"]),
+            "mart_tables": copy.deepcopy(proj["mart_tables"]),
+            "mart_fields": copy.deepcopy(proj["mart_fields"]),
+            "assessment": "unassessed" if not fields_out else "gaps" if gaps_out else "clear",
+            "status": "deliverable" if not gaps_out and approved else "draft",
+        }
+
+    # 6. Apply enrichments in memory (0 per-row SQL for mart_mappings, table_meta, scenario_groups)
+    results: dict[int, dict] = {}
+    for row in requirements:
+        content = base_contents[row.id]
+        # _with_live_mart_mappings (in-memory)
+        for rec in content.get("fields") or []:
+            fid = (rec.get("field") or {}).get("id")
+            if isinstance(fid, int) and fid in live_mart_enrichment:
+                merged = {item.get("id"): item for item in rec.get("mart_mappings") or [] if item.get("id")}
+                for item in live_mart_enrichment[fid]:
+                    merged[item["id"]] = dict(item)
+                rec["mart_mappings"] = list(merged.values())
+        # Script enrichments (only touch DB if script_basis is present)
+        if content.get("script_basis"):
+            content = _with_script_structure(db, project_id, content)
+            content = _with_script_source_names(db, project_id, content)
+        content = _with_mapping_source_names(content)
+        content = _with_readable_lineage(content)
+        # _with_table_meta (in-memory)
+        target = content.get("target_table")
+        if isinstance(target, dict) and target.get("id"):
+            table_obj = tables_by_id.get(target["id"])
+            if table_obj is not None:
+                for key in _TABLE_META_KEYS:
+                    if target.get(key):
+                        continue
+                    val = getattr(table_obj, key, None)
+                    if val:
+                        target[key] = val
+        # _with_scenario_groups (in-memory)
+        if not content.get(_SCENARIO_GROUP_KEY):
+            req_meta = content.get("requirement") or {}
+            if req_meta.get("project_id"):
+                rec_fids = [
+                    int((rec.get("field") or {})["id"])
+                    for rec in content.get("fields") or []
+                    if (rec.get("field") or {}).get("id") is not None
+                ]
+                if rec_fids:
+                    fid_set = set(rec_fids)
+                    b_rows = sorted(
+                        (b for fid in fid_set for b in business_by_field.get(fid, [])),
+                        key=lambda r: r.id,
+                    )
+                    l_rows = sorted(
+                        (l_row for fid in fid_set for l_row in lineage_by_field.get(fid, [])),
+                        key=lambda r: r.id,
+                    )
+                    if b_rows or l_rows:
+                        sc_ids = {r.scenario_id for r in b_rows} | {r.scenario_id for r in l_rows}
+                        groups = []
+                        for sc in project_scenarios:
+                            if sc.id not in sc_ids:
+                                continue
+                            groups.append({
+                                "scenario_id": sc.id,
+                                "scenario_code": sc.scenario_code,
+                                "scenario_name": sc.scenario_name,
+                                "sort_order": sc.sort_order,
+                                "business": [
+                                    _scenario_payload(r, _SCENARIO_BUSINESS_FIELDS)
+                                    for r in b_rows
+                                    if r.scenario_id == sc.id
+                                ],
+                                "technical": [
+                                    _scenario_payload(r, _SCENARIO_LINEAGE_FIELDS)
+                                    for r in l_rows
+                                    if r.scenario_id == sc.id
+                                ],
+                            })
+                        if groups:
+                            content[_SCENARIO_GROUP_KEY] = groups
+        results[row.id] = content
+    return results
 
 
 def _with_readable_lineage(content):

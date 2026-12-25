@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { apiGet, apiPost, SourceToMartMapping, MartToYbtMapping } from "@/lib/api";
+import { apiGet, apiPost, onSessionChange, SourceToMartMapping, MartToYbtMapping } from "@/lib/api";
 import { type AsyncDraftJob, runAsyncDraftGeneration } from "@/lib/draft-generation.mjs";
 import { useProjectPermissions } from "@/lib/project-permissions";
 import { MappingGenerationProvenance } from "@/components/MappingGenerationProvenance";
@@ -28,6 +28,7 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
   const [confirmed, setConfirmed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState("");
+  const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const alive = useRef(false), flight = useRef(false), pollController = useRef<AbortController | null>(null);
   const permissions = useProjectPermissions(mapping?.project_id);
   const base = `/${KINDS[kind].path}/${id}`;
@@ -43,7 +44,7 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
   const editable = mapping?.mapping_status === "draft" && !mapping.final_content?.trim() && permissions.can("technical.edit");
   async function action(operation: "generate-draft" | "adopt-ai-draft") {
     if (!editable || flight.current || (operation === "adopt-ai-draft" && !confirmed)) return;
-    flight.current = true; setBusy(true);setError("");setNotice("");
+    flight.current = true; setBusy(true);setError("");setNotice("");setActiveJobId(null);
     const controller = new AbortController();
     pollController.current = controller;
     try {
@@ -53,8 +54,14 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
           submit: () => apiPost<Mapping | (AsyncDraftJob & { job_id: number })>(`${base}/generate-draft?async_mode=true`, {}),
           getJob: (jobId: number) => apiGet<AsyncDraftJob>(`/jobs/${jobId}`, {signal: controller.signal}),
           reloadMapping: () => apiGet<Mapping>(base, {signal: controller.signal}),
-          onProgress: (message: string) => { if (alive.current) setNotice(message); },
+          onProgress: (message: string, job: AsyncDraftJob) => {
+            if (!alive.current) return;
+            setNotice(message);
+            const trackedId = job.job_id ?? job.id;
+            if (typeof trackedId === "number" && trackedId > 0) setActiveJobId(trackedId);
+          },
           signal: controller.signal,
+          subscribeSessionChange: onSessionChange,
         });
       } else {
         let payload = {};
@@ -77,7 +84,19 @@ function DraftEditor({kind, id}: {kind: Kind; id: number}) {
   }
   return <main><WorkspaceHeader title={`${KINDS[kind].title}草稿核验`} meta="当前映射 · AI 候选与人工最终内容分别保留"/>
     <div className="mx-auto max-w-5xl space-y-4 p-6">
-      {error && <p role="alert" className="text-red-700">{error} <button className="underline" disabled={busy} onClick={() => {setConfirmed(false);setAttempt(value => value + 1);}}>重新读取</button></p>}
+      {error && (
+        <p role="alert" className="text-red-700">
+          {error}{" "}
+          {activeJobId ? (
+            <>
+              <Link className="underline" href={`/jobs/${activeJobId}`}>
+                打开任务 #{activeJobId}
+              </Link>{" "}
+            </>
+          ) : null}
+          <button className="underline" disabled={busy} onClick={() => {setConfirmed(false);setAttempt(value => value + 1);}}>重新读取</button>
+        </p>
+      )}
       {!mapping && !error && <p role="status">正在读取映射…</p>}
       {mapping && <>
         <p className="text-sm">{mapping.mapping_name || `映射 #${id}`} · 状态：{statusLabel(mapping.mapping_status)} · <Link className="underline" href={`/workspace?projectId=${mapping.project_id}`}>返回项目工作台</Link></p>

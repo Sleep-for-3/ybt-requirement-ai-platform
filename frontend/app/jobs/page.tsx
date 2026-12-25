@@ -43,7 +43,7 @@ export default function Page() {
 
   const runningCount = items.filter((item) => item.status === "running").length;
   const queuedCount = items.filter((item) => item.status === "queued").length;
-  const failedCount = items.filter((item) => ["failed", "partially_completed", "timed_out"].includes(item.status)).length;
+  const failedCount = items.filter((item) => ["failed", "blocked", "partially_completed", "timed_out"].includes(item.status)).length;
 
   return (
     <main>
@@ -55,7 +55,7 @@ export default function Page() {
               <div key={item.id}>
                 <JobProgressPanel job={item} />
                 <div className="mt-3 flex gap-2">
-                  {["failed", "partially_completed", "cancelled"].includes(item.status) ? (
+                  {["failed", "blocked", "partially_completed", "cancelled"].includes(item.status) ? (
                     <AsyncActionButton
                       actionStatus={action.status}
                       className="button-secondary"

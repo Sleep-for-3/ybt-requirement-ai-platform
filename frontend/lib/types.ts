@@ -85,6 +85,9 @@ export type ScenarioBusinessMapping = {
   final_content?: string | null;
   confidence_level: string;
   open_questions?: string | null;
+  updated_at?: string;
+  record_version?: string;
+  ai_draft_hash?: string | null;
 };
 
 export type ScenarioTechnicalLineage = {
@@ -112,6 +115,9 @@ export type ScenarioTechnicalLineage = {
   lineage_status: string;
   lineage_last_verified_at?: string | null;
   lineage_change_set_id?: number | null;
+  updated_at?: string;
+  record_version?: string;
+  ai_draft_hash?: string | null;
 };
 
 export type ScriptFile = { id:number;project_id:number;relative_path:string;file_name:string;file_type:string;logical_target_name?:string|null;enabled:boolean;current_version_no:number };
@@ -717,6 +723,9 @@ export type SourceToMartMapping = {
   lineage_status: string;
   lineage_last_verified_at?: string | null;
   lineage_change_set_id?: number | null;
+  updated_at?: string;
+  record_version?: string;
+  ai_draft_hash?: string | null;
 };
 
 export type MartToYbtMapping = {
@@ -742,6 +751,9 @@ export type MartToYbtMapping = {
   lineage_status: string;
   lineage_last_verified_at?: string | null;
   lineage_change_set_id?: number | null;
+  updated_at?: string;
+  record_version?: string;
+  ai_draft_hash?: string | null;
 };
 
 export type MappingEvidence = {

@@ -359,9 +359,16 @@ async def ask(project_id:int,payload:AskRequest,principal:CurrentPrincipal,db:Se
     citations=result.get("citations") or []
     needs_confirmation=not citations and "待确认" in str(result.get("answer") or "") and bool(result.get("open_questions"))
     result.setdefault("answer_status","needs_confirmation" if needs_confirmation else "grounded")
+    result.setdefault("decision","answer" if result["answer_status"]=="grounded" else "review")
+    result.setdefault("reason_codes",[])
+    result.setdefault("missing_facts",[])
+    # B1: Q&A endpoints are strictly read-only advisory and never authorize execution.
+    result["action_executable"]=False
+    result.setdefault("evidence_verified",False)
     common={"actor_user_id":principal.user_id,"institution_id":project.institution_id,"project_id":project_id,
             "after":{"citation_count":len(citations),"retrieval_mode":payload.retrieval_mode,
-                     "answer_status":result["answer_status"],"answer_mode":payload.answer_mode,
+                     "answer_status":result["answer_status"],"decision":result["decision"],
+                     "action_executable":False,"answer_mode":payload.answer_mode,
                      "version_pinned_count":len(pinned_versions)}}
     record_audit(db,action="knowledge_ask",resource_type="rag_answer",resource_id=result.get("retrieval_log_id"),**common)
     record_audit(db,action="model_call",resource_type="rag_answer",resource_id=result.get("retrieval_log_id"),**common)

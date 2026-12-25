@@ -29,9 +29,39 @@ export function askErrorMessage(error) {
  * - 校验失败/未完成时明示无法验证，而不是让用户以为已经核实过；
  * - 底层错误串（timeout / RuntimeError 等）一律不上页面，只给中文归类。
  */
+export function isActionExecutable(result) {
+  return result?.action_executable === true;
+}
+
+export function decisionLabel(decision) {
+  return {
+    answer: "可参考回答",
+    clarify: "需补充澄清",
+    deny: "规则拒绝",
+    review: "待人工复核"
+  }[String(decision || "")] || null;
+}
+
 export function answerStatusNotice(result) {
   const status = result?.answer_status;
   const support = result?.citation_support;
+  const decision = result?.decision;
+  const numericFailed = result?.numeric_validation && result.numeric_validation.passed === false;
+  if (decision === "clarify") {
+    const suffix = support && support.enabled !== false && support.verification === "verified"
+      ? "引用已证实该暂缓/澄清依据，但前提要素未齐，不可直接放行。"
+      : "请补充缺失事实或审批凭据后再重新提问。";
+    return { text: `需补充前提条件或澄清信息，暂不可放行或执行。${suffix}`, tone: "warning",
+      verification: support?.enabled ? (support.verification || "unknown") : null };
+  }
+  if (decision === "deny") {
+    return { text: "根据监管与权限规则，该操作或绕过请求已被拒绝，不可执行。", tone: "danger",
+      verification: support?.enabled ? (support.verification || "unknown") : null };
+  }
+  if (numericFailed) {
+    return { text: "确定性金融数值或口径校验未通过，结论不可采纳或放行，请人工复核。", tone: "danger",
+      verification: "unsupported" };
+  }
   const base = status === "degraded"
     ? "回答服务暂不可用，以下展示已获取的证据，结论待确认。"
     : status === "needs_confirmation"

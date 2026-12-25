@@ -125,6 +125,37 @@ def run_scenario(
     }
 
 
+def evaluate_scenario(
+    item: dict[str, Any],
+    *,
+    max_p95_ms: float,
+    max_error_rate: float,
+    max_degraded_rate: float,
+) -> dict[str, Any]:
+    failures: list[str] = []
+    p95_ms = item.get("latency_ms", {}).get("p95")
+    error_rate = float(item.get("error_rate", 0.0))
+    degraded_rate = float(item.get("degraded_rate", 0.0))
+    if p95_ms is None:
+        failures.append("p95_ms_missing")
+    elif float(p95_ms) > max_p95_ms:
+        failures.append(f"p95_ms {p95_ms} > {max_p95_ms}")
+    if error_rate > max_error_rate:
+        failures.append(f"error_rate {error_rate} > {max_error_rate}")
+    if degraded_rate > max_degraded_rate:
+        failures.append(f"degraded_rate {degraded_rate} > {max_degraded_rate}")
+    return {
+        **item,
+        "thresholds": {
+            "max_p95_ms": max_p95_ms,
+            "max_error_rate": max_error_rate,
+            "max_degraded_rate": max_degraded_rate,
+        },
+        "passed": len(failures) == 0,
+        "failures": failures,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default=os.getenv("YBT_API_BASE", "http://127.0.0.1:8011"))
@@ -136,17 +167,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", default="T_5_1 表中 E010001（产品ID）的监管原始口径是什么？")
     parser.add_argument("--max-p95-ms", type=float, default=3000.0)
     parser.add_argument("--max-error-rate", type=float, default=0.02)
+    parser.add_argument("--max-degraded-rate", type=float, default=0.05)
+    parser.add_argument("--max-ask-p95-ms", type=float, default=15000.0)
+    parser.add_argument("--max-ask-error-rate", type=float, default=None)
+    parser.add_argument("--max-ask-degraded-rate", type=float, default=None)
+    parser.add_argument("--cache-state", choices=("unspecified", "cold", "warm"), default="unspecified")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+
+    ask_max_error_rate = args.max_error_rate if args.max_ask_error_rate is None else args.max_ask_error_rate
+    ask_max_degraded_rate = (
+        args.max_degraded_rate if args.max_ask_degraded_rate is None else args.max_ask_degraded_rate
+    )
 
     token = os.getenv("YBT_TEST_TOKEN") or None
     base = args.base_url.rstrip("/")
     api_base = base if base.endswith("/api") else f"{base}/api"
     root_base = base[:-4] if base.endswith("/api") else base
 
-    scenarios: list[dict[str, Any]] = []
+    raw_scenarios: list[dict[str, Any]] = []
     if args.mode in {"health", "all"}:
-        scenarios.append(
+        raw_scenarios.append(
             run_scenario(
                 name="health_live",
                 url=f"{root_base}/health/live",
@@ -159,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     if args.mode in {"search", "all"}:
-        scenarios.append(
+        raw_scenarios.append(
             run_scenario(
                 name="hybrid_search",
                 url=f"{api_base}/projects/{args.project_id}/knowledge/hybrid-search",
@@ -172,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     if args.mode in {"ask", "all"}:
-        scenarios.append(
+        raw_scenarios.append(
             run_scenario(
                 name="grounded_ask",
                 url=f"{api_base}/projects/{args.project_id}/knowledge/ask",
@@ -185,20 +226,39 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
-    passed = all(
-        item["error_rate"] <= args.max_error_rate
-        and (
-            item["scenario"] == "grounded_ask"
-            or (item["latency_ms"]["p95"] is not None and item["latency_ms"]["p95"] <= args.max_p95_ms)
-        )
-        for item in scenarios
-    )
+    scenarios: list[dict[str, Any]] = []
+    for item in raw_scenarios:
+        if item["scenario"] == "grounded_ask":
+            scenarios.append(
+                evaluate_scenario(
+                    item,
+                    max_p95_ms=args.max_ask_p95_ms,
+                    max_error_rate=ask_max_error_rate,
+                    max_degraded_rate=ask_max_degraded_rate,
+                )
+            )
+        else:
+            scenarios.append(
+                evaluate_scenario(
+                    item,
+                    max_p95_ms=args.max_p95_ms,
+                    max_error_rate=args.max_error_rate,
+                    max_degraded_rate=args.max_degraded_rate,
+                )
+            )
+
+    passed = bool(scenarios) and all(item["passed"] for item in scenarios)
     report = {
         "base_url": base,
         "project_id": args.project_id,
+        "cache_state": args.cache_state,
         "thresholds": {
             "max_p95_ms": args.max_p95_ms,
             "max_error_rate": args.max_error_rate,
+            "max_degraded_rate": args.max_degraded_rate,
+            "max_ask_p95_ms": args.max_ask_p95_ms,
+            "max_ask_error_rate": ask_max_error_rate,
+            "max_ask_degraded_rate": ask_max_degraded_rate,
         },
         "passed": passed,
         "scenarios": scenarios,

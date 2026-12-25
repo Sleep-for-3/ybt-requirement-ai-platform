@@ -4,6 +4,7 @@ export interface AsyncDraftJob {
   status: string;
   error_message?: string | null;
   status_url?: string;
+  result_summary?: Record<string, unknown> | null;
 }
 
 export function isAsyncDraftJobResponse(payload: unknown): payload is AsyncDraftJob & { job_id: number };
@@ -14,6 +15,7 @@ export function runAsyncDraftGeneration<T>(options: {
   reloadMapping: () => Promise<T>;
   onProgress?: (message: string, job: AsyncDraftJob) => void;
   signal?: AbortSignal;
+  subscribeSessionChange?: (listener: () => void) => () => void;
   pollIntervalMs?: number;
   maxPolls?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;

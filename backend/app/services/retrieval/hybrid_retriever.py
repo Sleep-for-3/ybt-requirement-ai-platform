@@ -614,6 +614,18 @@ class HybridRetriever:
         # 上一轮 `e2e-20261107c` 的排序行为。
         if getattr(settings, "retrieval_sheet_diversity_enabled", True) and not budgeted_context:
             ordered = _sheet_diversity_order(ordered, top_k)
+        # 多条款/跨条文关联补全：仅在已命中的同项目、同生效版本法规文档内，
+        # 1) 检索显式引用 Top-3 条文编号且命中问题实体词的适用衔接条文（如“本条例第X条适用于…”）；
+        # 2) 对含多子句的复合问句，补足 Top-1 未覆盖子句的高匹配同文档条文。
+        # 严格限定同项目同文档版本，最多提升 1 条进入 Top-k，保持最终 top_k 不变。
+        if not budgeted_context and top_k >= 4 and ordered:
+            ordered = self._boost_regulatory_companions(
+                ordered=ordered,
+                query=query,
+                project_id=project_id,
+                top_k=top_k,
+                active_index_id=active_index.id if active_index else None,
+            )
         items = ordered[:top_k]
         # The reranker is inert unless settings.reranker_enabled is True; when it
         # is on it refines ordering inside an authority tier and degrades to the
@@ -689,6 +701,169 @@ class HybridRetriever:
             self.db.flush()
         self.db.refresh(log)
         return log, items
+
+    def _boost_regulatory_companions(
+        self,
+        *,
+        ordered: list[dict],
+        query: str,
+        project_id: int,
+        top_k: int,
+        active_index_id: int | None,
+    ) -> list[dict]:
+        """Promote at most 1 same-project, same-version regulatory companion unit into Top-k.
+
+        Handles two generic multi-clause regulatory patterns without any case-ID hardcoding:
+        1) Explicit cross-reference: another unit in the same active regulatory document cites
+           an article number defined in Top-3 (e.g. '第十八条') AND shares salient query terms
+           (e.g. '金融信用信息基础数据库').
+        2) Secondary-clause coverage: when a compound query has multiple clauses, another unit
+           in the same active regulatory document strongly covers a secondary clause poorly
+           covered by the current Top-k window.
+        """
+        top_window = ordered[:top_k]
+        reg_anchors = [
+            item for item in top_window
+            if item.get("knowledge_type") == "regulatory_policy"
+            and item.get("project_id") == project_id
+            and item.get("document_version_id") is not None
+        ]
+        if not reg_anchors:
+            return ordered
+
+        top_ids = {item["knowledge_unit_id"] for item in top_window}
+        existing_by_id = {item["knowledge_unit_id"]: item for item in ordered}
+        doc_version_id = reg_anchors[0]["document_version_id"]
+        anchor_template = reg_anchors[0]
+
+        # Extract article numbers defined by Top-3 regulatory hits (e.g., 第十八条 / 第六百八十五条).
+        article_re = re.compile(r"第[零一二三四五六七八九十百千\d]{1,8}条")
+        top_defined_articles: set[str] = set()
+        for item in reg_anchors:
+            head = str(item.get("content") or "")[:120]
+            m = article_re.search(head)
+            if m:
+                top_defined_articles.add(m.group(0))
+
+        # Build salient 2-char CJK bigrams from query & clauses.
+        def _cjk_bigrams(text: str) -> set[str]:
+            chunks = re.findall(r"[\u4e00-\u9fff]{2,}", text or "")
+            grams: set[str] = set()
+            for ch in chunks:
+                for i in range(len(ch) - 1):
+                    grams.add(ch[i : i + 2])
+            return grams
+
+        query_bigrams = _cjk_bigrams(query)
+        raw_clauses = [
+            part.strip()
+            for part in re.split(r"[。；;？?，,\n]+", query or "")
+            if len(re.findall(r"[\u4e00-\u9fff]", part)) >= 4
+        ]
+        top_window_bigrams = _cjk_bigrams(" ".join(str(it.get("content") or "") for it in top_window))
+        uncovered_clauses = []
+        for cl in raw_clauses:
+            bg = _cjk_bigrams(cl)
+            if not bg:
+                continue
+            # Prefer clauses containing legal/question focus terms not well covered by Top-1.
+            top1_bg = _cjk_bigrams(str(top_window[0].get("content") or ""))
+            cov_top1 = len(bg & top1_bg) / len(bg)
+            if cov_top1 < 0.35:
+                uncovered_clauses.append((cl, bg))
+
+        if not top_defined_articles and not uncovered_clauses:
+            return ordered
+
+        # Fetch sibling enabled units strictly within the SAME (project_id, document_version_id).
+        siblings = self.db.scalars(
+            select(KnowledgeUnit).where(
+                KnowledgeUnit.project_id == project_id,
+                KnowledgeUnit.document_version_id == doc_version_id,
+                KnowledgeUnit.enabled.is_(True),
+            )
+        ).all()
+
+        best_unit = None
+        best_score = 0.0
+        best_reason = ""
+
+        for unit in siblings:
+            if unit.id in top_ids:
+                continue
+            content = str(unit.content or "")
+            # Strip own heading article number before checking cross-references in body.
+            head_match = article_re.search(content[:120])
+            own_art = head_match.group(0) if head_match else ""
+            body_after_own = content[head_match.end():] if head_match else content
+            cited_articles = set(article_re.findall(body_after_own)) - {own_art}
+            u_bigrams = _cjk_bigrams(content)
+
+            # Signal 1: Explicit cross-reference to a Top-3 article + strong query term match (e.g. '适用于...').
+            xref_hits = cited_articles & top_defined_articles
+            if xref_hits:
+                shared_q = len(u_bigrams & query_bigrams)
+                # Require genuine domain overlap with the user query (>= 4 bigrams, e.g., 5+ char entity).
+                if shared_q >= 4:
+                    score = 10.0 + shared_q
+                    if score > best_score:
+                        best_score = score
+                        best_unit = unit
+                        best_reason = f"同法规条文交叉引用补全（引用{'、'.join(sorted(xref_hits)[:2])}）"
+
+            # Signal 2: Secondary clause coverage in compound multi-part regulatory queries.
+            for _cl, cl_bg in uncovered_clauses:
+                overlap = len(cl_bg & u_bigrams)
+                ratio = overlap / len(cl_bg)
+                # Must cover at least 3 distinct bigrams and >= 40% of the uncovered clause,
+                # and strictly outperform every existing Top-k item on that clause.
+                if overlap >= 3 and ratio >= 0.40:
+                    max_top_overlap = max(
+                        (len(cl_bg & _cjk_bigrams(str(it.get("content") or ""))) for it in top_window),
+                        default=0,
+                    )
+                    if overlap > max_top_overlap:
+                        score = 5.0 + ratio * 5.0 + (overlap - max_top_overlap)
+                        if score > best_score:
+                            best_score = score
+                            best_unit = unit
+                            best_reason = "多子句同法规条文补全"
+
+        if best_unit is None:
+            return ordered
+
+        promoted = existing_by_id.get(best_unit.id)
+        if promoted is None:
+            promoted = {
+                **anchor_template,
+                "knowledge_unit_id": best_unit.id,
+                "chunk_id": best_unit.id,
+                "citation_id": f"knowledge-unit-{best_unit.id}",
+                "content": best_unit.content,
+                "content_hash": best_unit.content_hash,
+                "title": best_unit.title,
+                "source_heading": best_unit.source_heading,
+                "locator": unit_locator(best_unit),
+                "metadata_json": best_unit.metadata_json,
+                "embedding_index_version_id": active_index_id,
+                "keyword_score": 0.0,
+                "vector_score": 0.0,
+                "raw_keyword_score": None,
+                "raw_vector_score": None,
+                "final_score": round(max(0.01, float(top_window[-1].get("final_score") or 0.5) - 0.001), 4),
+                "rerank_score": round(max(0.01, float(top_window[-1].get("rerank_score") or 0.5) - 0.001), 4),
+                "rank_sources": ["regulatory_companion"],
+                "match_reasons": [best_reason],
+            }
+        else:
+            promoted = {
+                **promoted,
+                "match_reasons": [*(promoted.get("match_reasons") or []), best_reason],
+            }
+
+        insert_pos = top_k - 1
+        remaining = [item for item in ordered if item["knowledge_unit_id"] != best_unit.id]
+        return remaining[:insert_pos] + [promoted] + remaining[insert_pos:]
 
 
 def _order_items(

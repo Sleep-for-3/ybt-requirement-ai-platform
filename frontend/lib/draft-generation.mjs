@@ -18,21 +18,53 @@ export function isAsyncDraftJobResponse(payload) {
 
 export function describeDraftJobProgress(job) {
   const status = String(job?.status || "").toLowerCase();
-  if (status === "queued") return `候选草稿任务 #${job.job_id ?? job.id} 已排队，正在等待后台执行…`;
-  if (status === "running") return `候选草稿任务 #${job.job_id ?? job.id} 正在生成中…`;
+  const jobId = job?.job_id ?? job?.id;
+  const label = jobId ? ` #${jobId}` : "";
+  const summary = job?.result_summary && typeof job.result_summary === "object" ? job.result_summary : null;
+  const blockedCount = Number(summary?.blocked_count || 0);
+  const successCount = Number(summary?.success_count || 0);
+  if (status === "queued") return `候选草稿任务${label} 已排队，正在等待后台执行…`;
+  if (status === "running") return `候选草稿任务${label} 正在生成中…`;
+  if (status === "blocked" || (status === "completed" && blockedCount > 0 && successCount === 0)) {
+    const reason = String(job?.error_message || summary?.blocked_reason || "").trim();
+    return reason || `候选草稿任务${label} 已被拦截，未写入新候选草稿。`;
+  }
   if (status === "completed") return "候选草稿已生成，尚未采用。";
-  if (status === "cancelled") return "候选草稿生成任务已取消。";
+  if (status === "partially_completed") return `候选草稿任务${label} 部分完成，请核对本次产出与被拦截项。`;
+  if (status === "cancelled") return `候选草稿生成任务${label} 已取消，未写入候选草稿。`;
+  if (status === "timed_out") return `候选草稿生成任务${label} 执行超时，请在任务中心查看详情。`;
   if (status === "failed") {
     const reason = String(job?.error_message || "").trim();
-    return reason || "候选草稿生成失败，请稍后重试。";
+    return reason || `候选草稿生成任务${label} 执行失败，请稍后重试。`;
   }
-  return "候选草稿任务处理中…";
+  return `候选草稿任务${label} 处理中…`;
+}
+
+function createAbortError() {
+  return new DOMException("Aborted", "AbortError");
+}
+
+function classifyDraftTerminalStatus(job) {
+  const status = String(job?.status || "").toLowerCase();
+  const summary = job?.result_summary && typeof job.result_summary === "object" ? job.result_summary : null;
+  const blockedCount = Number(summary?.blocked_count || 0);
+  const successCount = Number(summary?.success_count || 0);
+  if (status === "blocked" || (status === "completed" && blockedCount > 0 && successCount === 0)) {
+    return "error";
+  }
+  if (status === "completed" || status === "partially_completed") {
+    return "completed";
+  }
+  if (status === "failed" || status === "cancelled" || status === "timed_out") {
+    return "error";
+  }
+  return "pending";
 }
 
 function waitWithAbort(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
+      reject(createAbortError());
       return;
     }
     const timer = setTimeout(() => {
@@ -41,7 +73,7 @@ function waitWithAbort(ms, signal) {
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
+      reject(createAbortError());
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
@@ -53,34 +85,83 @@ export async function runAsyncDraftGeneration({
   reloadMapping,
   onProgress,
   signal,
+  subscribeSessionChange,
   pollIntervalMs = 1500,
   maxPolls = 240,
   sleep = waitWithAbort,
 }) {
-  const initial = await submit();
-  if (!isAsyncDraftJobResponse(initial)) {
-    return initial;
+  const controller = new AbortController();
+  const abortInternal = () => {
+    if (!controller.signal.aborted) {
+      controller.abort();
+    }
+  };
+  if (signal?.aborted) {
+    abortInternal();
+  } else if (signal) {
+    signal.addEventListener("abort", abortInternal, { once: true });
   }
+  const unsubscribeSession =
+    typeof subscribeSessionChange === "function"
+      ? subscribeSessionChange(() => {
+          abortInternal();
+        })
+      : null;
 
-  let current = initial;
-  const jobId = initial.job_id;
-  if (onProgress) onProgress(describeDraftJobProgress(current), current);
+  try {
+    if (controller.signal.aborted) {
+      throw createAbortError();
+    }
+    const initial = await submit();
+    if (controller.signal.aborted) {
+      throw createAbortError();
+    }
+    if (!isAsyncDraftJobResponse(initial)) {
+      return initial;
+    }
 
-  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
-    const status = String(current?.status || "").toLowerCase();
-    if (status === "completed") {
+    let current = initial;
+    const jobId = initial.job_id;
+    if (onProgress) onProgress(describeDraftJobProgress(current), current);
+
+    const initialOutcome = classifyDraftTerminalStatus(current);
+    if (initialOutcome === "completed") {
       return reloadMapping();
     }
-    if (status === "failed" || status === "cancelled") {
+    if (initialOutcome === "error") {
       throw new Error(describeDraftJobProgress(current));
     }
-    await sleep(pollIntervalMs, signal);
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-    current = await getJob(jobId);
-    if (onProgress) onProgress(describeDraftJobProgress(current), current);
-  }
 
-  throw new Error(`候选草稿任务 #${jobId} 等待超时，请在任务中心查看执行进度。`);
+    for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+      await sleep(pollIntervalMs, controller.signal);
+      if (controller.signal.aborted) {
+        throw createAbortError();
+      }
+      current = await getJob(jobId);
+      if (controller.signal.aborted) {
+        throw createAbortError();
+      }
+      if (onProgress) onProgress(describeDraftJobProgress(current), current);
+
+      const outcome = classifyDraftTerminalStatus(current);
+      if (outcome === "completed") {
+        if (controller.signal.aborted) {
+          throw createAbortError();
+        }
+        return reloadMapping();
+      }
+      if (outcome === "error") {
+        throw new Error(describeDraftJobProgress(current));
+      }
+    }
+
+    throw new Error(
+      `候选草稿任务 #${jobId} 仍在后台执行中（等待超时），请在任务中心（/jobs/${jobId}）查看执行进度。`
+    );
+  } finally {
+    signal?.removeEventListener("abort", abortInternal);
+    if (typeof unsubscribeSession === "function") {
+      unsubscribeSession();
+    }
+  }
 }
